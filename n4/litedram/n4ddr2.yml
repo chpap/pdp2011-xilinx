@@ -1,7 +1,6 @@
 {
     "speedgrade": -1,
-    "cpu":        "vexriscv",
-    "cpu_variant": "minimal",
+    "cpu":        "serv",
     "memtype":    "DDR2",
     "uart":       "rs232",       # calibration log on the usb-uart, 115200
     "cmd_latency":     0,

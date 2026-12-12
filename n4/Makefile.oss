@@ -40,7 +40,9 @@ RHTYPE     ?= 6
 BUILD      := build-bsd
 GENERICS_CFG = -gmodelcode=$(MODEL) -grh_type=$(RHTYPE) -gcache_log2=$(CACHE) -ghave_vt=$(VT)
 BOARDSRCS  := ddrbus.vhd top-bsd.vhd
-VSRCS      := litedram/litedram_core.v litedram/VexRiscv_Min.v
+VSRCS      := litedram/litedram_core.v $(wildcard litedram/serv/*.v)
+# the LiteDRAM PHY (SERDES, IDELAY) has only been checked with nextpnr-xilinx
+PNR        ?= xilinx
 else
 # PDP2011 configuration (generics of n4/top.vhd)
 TOP        := n4
@@ -134,7 +136,7 @@ $(BUILD)/$(TOP)-ghdl.v: $(SRCS) $(firstword $(MAKEFILE_LIST)) | $(BUILD)
 
 # 3. map to 7-series cells
 $(BUILD)/$(TOP).json: $(BUILD)/$(TOP)-ghdl.v $(VSRCS)
-	$(RUN) $(YOSYS) -q -l $(BUILD)/yosys.log -p "read_verilog $< $(VSRCS); synth_xilinx -flatten -abc9 -arch xc7 -top $(TOP); stat; write_json $@"
+	$(RUN) $(YOSYS) -q -l $(BUILD)/yosys.log -p "read_verilog $<; $(if $(VSRCS),read_verilog -sv $(VSRCS);) synth_xilinx -flatten -abc9 -arch xc7 -top $(TOP); stat; write_json $@"
 
 # chip databases, built once
 chipdb: $(CHIPDB)

@@ -11,7 +11,7 @@
 // Device     : 
 // Hierarchy  : disabled
 // LiteX sha1 : 9c11392
-// Date       : 2026-12-12 17:19:37
+// Date       : 2026-12-12 18:06:36
 //------------------------------------------------------------------------------
 
 `timescale 1ns / 1ps
@@ -75,8 +75,8 @@ LiteDRAMCore
 ├── csr (SoCCSRHandler)
 ├── irq (SoCIRQHandler)
 ├── ctrl (SoCController)
-├── cpu (VexRiscv)
-│    └── [BB:VexRiscv]
+├── cpu (SERV)
+│    └── [BB:serv_rf_top]
 ├── rom (SRAM)
 ├── sram (SRAM)
 ├── timer0 (Timer)
@@ -166,6 +166,7 @@ LiteDRAMCore
 │    ├── tappeddelayline_2 (TappedDelayLine) [Gen]
 │    ├── s7ddrphywritecontrol_0 (S7DDRPHYWriteControl) [Gen]
 │    │    └── tappeddelayline_0 (TappedDelayLine) [Gen]
+│    ├── [BB:OSERDESE2]
 │    ├── [BB:IDELAYE2]
 │    ├── [BB:IOBUF]
 │    ├── [BB:OSERDESE2]
@@ -212,6 +213,9 @@ LiteDRAMCore
 │    ├── [BB:ISERDESE2]
 │    ├── [BB:IDELAYE2]
 │    ├── [BB:IOBUF]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:OSERDESE2]
+│    ├── [BB:OSERDESE2]
 │    ├── [BB:OSERDESE2]
 │    ├── [BB:OSERDESE2]
 │    ├── [BB:OSERDESE2]
@@ -245,8 +249,6 @@ LiteDRAMCore
 │    ├── [BB:ISERDESE2]
 │    ├── [BB:IDELAYE2]
 │    ├── [BB:IOBUF]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:OSERDESE2]
 │    ├── [BB:OSERDESE2]
 │    ├── [BB:OSERDESE2]
 │    ├── [BB:OSERDESE2]
@@ -255,8 +257,6 @@ LiteDRAMCore
 │    ├── [BB:OSERDESE2]
 │    ├── [BB:OSERDESE2]
 │    ├── [BB:OBUFDS]
-│    ├── [BB:OSERDESE2]
-│    ├── [BB:OSERDESE2]
 │    ├── [BB:OSERDESE2]
 │    ├── [BB:OSERDESE2]
 │    ├── [BB:OSERDESE2]
@@ -1078,9 +1078,9 @@ wire   [63:0] litedramcore_data_port_dat_r;
 reg    [63:0] litedramcore_data_port_dat_w = 64'd0;
 reg     [7:0] litedramcore_data_port_we = 8'd0;
 wire          litedramcore_dbus_ack;
-wire   [29:0] litedramcore_dbus_adr;
-wire    [1:0] litedramcore_dbus_bte;
-wire    [2:0] litedramcore_dbus_cti;
+wire   [31:0] litedramcore_dbus_adr;
+reg     [1:0] litedramcore_dbus_bte = 2'd0;
+reg     [2:0] litedramcore_dbus_cti = 3'd0;
 wire          litedramcore_dbus_cyc;
 wire   [31:0] litedramcore_dbus_dat_r;
 wire   [31:0] litedramcore_dbus_dat_w;
@@ -1093,16 +1093,38 @@ reg           litedramcore_en_wr_stb = 1'd0;
 reg           litedramcore_enable_storage = 1'd0;
 reg           litedramcore_enable_wr_stb = 1'd0;
 wire          litedramcore_ibus_ack;
-wire   [29:0] litedramcore_ibus_adr;
-wire    [1:0] litedramcore_ibus_bte;
-wire    [2:0] litedramcore_ibus_cti;
+wire   [31:0] litedramcore_ibus_adr;
+reg     [1:0] litedramcore_ibus_bte = 2'd0;
+reg     [2:0] litedramcore_ibus_cti = 3'd0;
 wire          litedramcore_ibus_cyc;
 wire   [31:0] litedramcore_ibus_dat_r;
-wire   [31:0] litedramcore_ibus_dat_w;
+reg    [31:0] litedramcore_ibus_dat_w = 32'd0;
 wire          litedramcore_ibus_err;
 wire    [3:0] litedramcore_ibus_sel;
 wire          litedramcore_ibus_stb;
-wire          litedramcore_ibus_we;
+reg           litedramcore_ibus_we = 1'd0;
+wire          litedramcore_interface0_adapted_interface_ack;
+wire   [29:0] litedramcore_interface0_adapted_interface_adr;
+wire    [1:0] litedramcore_interface0_adapted_interface_bte;
+wire    [2:0] litedramcore_interface0_adapted_interface_cti;
+wire          litedramcore_interface0_adapted_interface_cyc;
+wire   [31:0] litedramcore_interface0_adapted_interface_dat_r;
+wire   [31:0] litedramcore_interface0_adapted_interface_dat_w;
+wire          litedramcore_interface0_adapted_interface_err;
+wire    [3:0] litedramcore_interface0_adapted_interface_sel;
+wire          litedramcore_interface0_adapted_interface_stb;
+wire          litedramcore_interface0_adapted_interface_we;
+wire          litedramcore_interface1_adapted_interface_ack;
+wire   [29:0] litedramcore_interface1_adapted_interface_adr;
+wire    [1:0] litedramcore_interface1_adapted_interface_bte;
+wire    [2:0] litedramcore_interface1_adapted_interface_cti;
+wire          litedramcore_interface1_adapted_interface_cyc;
+wire   [31:0] litedramcore_interface1_adapted_interface_dat_r;
+wire   [31:0] litedramcore_interface1_adapted_interface_dat_w;
+wire          litedramcore_interface1_adapted_interface_err;
+wire    [3:0] litedramcore_interface1_adapted_interface_sel;
+wire          litedramcore_interface1_adapted_interface_stb;
+wire          litedramcore_interface1_adapted_interface_we;
 reg           litedramcore_interface_ack = 1'd0;
 wire   [28:0] litedramcore_interface_adr;
 reg           litedramcore_interface_cyc = 1'd0;
@@ -1111,7 +1133,6 @@ wire   [63:0] litedramcore_interface_dat_w;
 wire    [7:0] litedramcore_interface_sel;
 reg           litedramcore_interface_stb = 1'd0;
 reg           litedramcore_interface_we = 1'd0;
-reg    [31:0] litedramcore_interrupt = 32'd0;
 wire          litedramcore_irq;
 wire   [13:0] litedramcore_litedramcore_adr;
 reg           litedramcore_litedramcore_adr_burst = 1'd0;
@@ -2362,7 +2383,6 @@ reg    [31:0] litedramcore_value = 32'd0;
 wire          litedramcore_value_rd_stb;
 reg    [31:0] litedramcore_value_status = 32'd0;
 reg           litedramcore_value_wr_stb = 1'd0;
-reg    [31:0] litedramcore_vexriscv = 32'd0;
 reg           litedramcore_wb_sdram_ack = 1'd0;
 wire   [29:0] litedramcore_wb_sdram_adr;
 wire    [1:0] litedramcore_wb_sdram_bte;
@@ -2770,11 +2790,28 @@ always @(*) begin
     end
 end
 assign litedramcore_bus_error = error;
-always @(*) begin
-    litedramcore_interrupt = 32'd0;
-    litedramcore_interrupt[0] = litedramcore_irq;
-    litedramcore_interrupt[1] = uart_irq;
-end
+assign litedramcore_interface0_adapted_interface_dat_w = litedramcore_ibus_dat_w;
+assign litedramcore_ibus_dat_r = litedramcore_interface0_adapted_interface_dat_r;
+assign litedramcore_interface0_adapted_interface_sel = litedramcore_ibus_sel;
+assign litedramcore_interface0_adapted_interface_cyc = litedramcore_ibus_cyc;
+assign litedramcore_interface0_adapted_interface_stb = litedramcore_ibus_stb;
+assign litedramcore_ibus_ack = litedramcore_interface0_adapted_interface_ack;
+assign litedramcore_interface0_adapted_interface_we = litedramcore_ibus_we;
+assign litedramcore_interface0_adapted_interface_cti = litedramcore_ibus_cti;
+assign litedramcore_interface0_adapted_interface_bte = litedramcore_ibus_bte;
+assign litedramcore_ibus_err = litedramcore_interface0_adapted_interface_err;
+assign litedramcore_interface0_adapted_interface_adr = litedramcore_ibus_adr[31:2];
+assign litedramcore_interface1_adapted_interface_dat_w = litedramcore_dbus_dat_w;
+assign litedramcore_dbus_dat_r = litedramcore_interface1_adapted_interface_dat_r;
+assign litedramcore_interface1_adapted_interface_sel = litedramcore_dbus_sel;
+assign litedramcore_interface1_adapted_interface_cyc = litedramcore_dbus_cyc;
+assign litedramcore_interface1_adapted_interface_stb = litedramcore_dbus_stb;
+assign litedramcore_dbus_ack = litedramcore_interface1_adapted_interface_ack;
+assign litedramcore_interface1_adapted_interface_we = litedramcore_dbus_we;
+assign litedramcore_interface1_adapted_interface_cti = litedramcore_dbus_cti;
+assign litedramcore_interface1_adapted_interface_bte = litedramcore_dbus_bte;
+assign litedramcore_dbus_err = litedramcore_interface1_adapted_interface_err;
+assign litedramcore_interface1_adapted_interface_adr = litedramcore_dbus_adr[31:2];
 assign shared_adr = rhs_self0;
 assign shared_dat_w = rhs_self1;
 assign shared_sel = rhs_self2;
@@ -2783,19 +2820,19 @@ assign shared_stb = rhs_self4;
 assign shared_we = rhs_self5;
 assign shared_cti = rhs_self6;
 assign shared_bte = rhs_self7;
-assign litedramcore_ibus_dat_r = shared_dat_r;
-assign litedramcore_dbus_dat_r = shared_dat_r;
-assign litedramcore_ibus_ack = (shared_ack & (grant == 1'd0));
-assign litedramcore_dbus_ack = (shared_ack & (grant == 1'd1));
-assign litedramcore_ibus_err = (shared_err & (grant == 1'd0));
-assign litedramcore_dbus_err = (shared_err & (grant == 1'd1));
-assign request = {litedramcore_dbus_cyc, litedramcore_ibus_cyc};
+assign litedramcore_interface0_adapted_interface_dat_r = shared_dat_r;
+assign litedramcore_interface1_adapted_interface_dat_r = shared_dat_r;
+assign litedramcore_interface0_adapted_interface_ack = (shared_ack & (grant == 1'd0));
+assign litedramcore_interface1_adapted_interface_ack = (shared_ack & (grant == 1'd1));
+assign litedramcore_interface0_adapted_interface_err = (shared_err & (grant == 1'd0));
+assign litedramcore_interface1_adapted_interface_err = (shared_err & (grant == 1'd1));
+assign request = {litedramcore_interface1_adapted_interface_cyc, litedramcore_interface0_adapted_interface_cyc};
 always @(*) begin
     slave_sel = 4'd0;
     slave_sel[0] = (shared_adr[29:14] == 1'd0);
-    slave_sel[1] = (shared_adr[29:11] == 16'h8000);
+    slave_sel[1] = (shared_adr[29:11] == 12'h800);
     slave_sel[2] = (shared_adr[29:22] == 7'd64);
-    slave_sel[3] = (shared_adr[29:14] == 16'hf000);
+    slave_sel[3] = (shared_adr[29:14] == 16'h8200);
 end
 assign litedramcore_litedramcore_ram_bus_adr = shared_adr;
 assign litedramcore_litedramcore_ram_bus_dat_w = shared_dat_w;
@@ -2845,6 +2882,9 @@ always @(*) begin
 end
 assign done = (count == 1'd0);
 assign litedramcore_bus_errors_status = litedramcore_bus_errors;
+assign litedramcore_ibus_stb = litedramcore_ibus_cyc;
+assign litedramcore_ibus_sel = 4'd15;
+assign litedramcore_dbus_stb = litedramcore_dbus_cyc;
 assign litedramcore_litedramcore_adr = litedramcore_litedramcore_ram_bus_adr[13:0];
 assign litedramcore_litedramcore_ram_bus_dat_r = litedramcore_litedramcore_dat_r;
 always @(*) begin
@@ -7271,10 +7311,10 @@ always @(*) begin
     rhs_self0 = 30'd0;
     case (grant)
         1'd0: begin
-            rhs_self0 = litedramcore_ibus_adr;
+            rhs_self0 = litedramcore_interface0_adapted_interface_adr;
         end
         default: begin
-            rhs_self0 = litedramcore_dbus_adr;
+            rhs_self0 = litedramcore_interface1_adapted_interface_adr;
         end
     endcase
 end
@@ -7282,10 +7322,10 @@ always @(*) begin
     rhs_self1 = 32'd0;
     case (grant)
         1'd0: begin
-            rhs_self1 = litedramcore_ibus_dat_w;
+            rhs_self1 = litedramcore_interface0_adapted_interface_dat_w;
         end
         default: begin
-            rhs_self1 = litedramcore_dbus_dat_w;
+            rhs_self1 = litedramcore_interface1_adapted_interface_dat_w;
         end
     endcase
 end
@@ -7293,10 +7333,10 @@ always @(*) begin
     rhs_self2 = 4'd0;
     case (grant)
         1'd0: begin
-            rhs_self2 = litedramcore_ibus_sel;
+            rhs_self2 = litedramcore_interface0_adapted_interface_sel;
         end
         default: begin
-            rhs_self2 = litedramcore_dbus_sel;
+            rhs_self2 = litedramcore_interface1_adapted_interface_sel;
         end
     endcase
 end
@@ -7304,10 +7344,10 @@ always @(*) begin
     rhs_self3 = 1'd0;
     case (grant)
         1'd0: begin
-            rhs_self3 = litedramcore_ibus_cyc;
+            rhs_self3 = litedramcore_interface0_adapted_interface_cyc;
         end
         default: begin
-            rhs_self3 = litedramcore_dbus_cyc;
+            rhs_self3 = litedramcore_interface1_adapted_interface_cyc;
         end
     endcase
 end
@@ -7315,10 +7355,10 @@ always @(*) begin
     rhs_self4 = 1'd0;
     case (grant)
         1'd0: begin
-            rhs_self4 = litedramcore_ibus_stb;
+            rhs_self4 = litedramcore_interface0_adapted_interface_stb;
         end
         default: begin
-            rhs_self4 = litedramcore_dbus_stb;
+            rhs_self4 = litedramcore_interface1_adapted_interface_stb;
         end
     endcase
 end
@@ -7326,10 +7366,10 @@ always @(*) begin
     rhs_self5 = 1'd0;
     case (grant)
         1'd0: begin
-            rhs_self5 = litedramcore_ibus_we;
+            rhs_self5 = litedramcore_interface0_adapted_interface_we;
         end
         default: begin
-            rhs_self5 = litedramcore_dbus_we;
+            rhs_self5 = litedramcore_interface1_adapted_interface_we;
         end
     endcase
 end
@@ -7337,10 +7377,10 @@ always @(*) begin
     rhs_self6 = 3'd0;
     case (grant)
         1'd0: begin
-            rhs_self6 = litedramcore_ibus_cti;
+            rhs_self6 = litedramcore_interface0_adapted_interface_cti;
         end
         default: begin
-            rhs_self6 = litedramcore_dbus_cti;
+            rhs_self6 = litedramcore_interface1_adapted_interface_cti;
         end
     endcase
 end
@@ -7348,10 +7388,10 @@ always @(*) begin
     rhs_self7 = 2'd0;
     case (grant)
         1'd0: begin
-            rhs_self7 = litedramcore_ibus_bte;
+            rhs_self7 = litedramcore_interface0_adapted_interface_bte;
         end
         default: begin
-            rhs_self7 = litedramcore_dbus_bte;
+            rhs_self7 = litedramcore_interface1_adapted_interface_bte;
         end
     endcase
 end
@@ -10650,10 +10690,10 @@ end
 //------------------------------------------------------------------------------
 
 //------------------------------------------------------------------------------
-// Memory rom: 7425-words x 32-bit
+// Memory rom: 7145-words x 32-bit
 //------------------------------------------------------------------------------
 // Port 0 | Read: Sync  | Write: ---- | 
-reg [31:0] rom[0:7424];
+reg [31:0] rom[0:7144];
 initial begin
 	$readmemh("litedram/litedram_core_rom.init", rom);
 end
@@ -13450,40 +13490,29 @@ assign litedramcore_tag_port_dat_r = tag_mem_dat0;
 
 
 //------------------------------------------------------------------------------
-// Instance VexRiscv of VexRiscv Module.
+// Instance serv_rf_top of serv_rf_top Module.
 //------------------------------------------------------------------------------
-VexRiscv VexRiscv(
+serv_rf_top #(
+	// Parameters.
+	.RESET_PC (1'd0)
+) serv_rf_top (
 	// Inputs.
-	.clk                    (sys_clk),
-	.dBusWishbone_ACK       (litedramcore_dbus_ack),
-	.dBusWishbone_DAT_MISO  (litedramcore_dbus_dat_r),
-	.dBusWishbone_ERR       (litedramcore_dbus_err),
-	.externalInterruptArray (litedramcore_interrupt),
-	.externalResetVector    (litedramcore_vexriscv),
-	.iBusWishbone_ACK       (litedramcore_ibus_ack),
-	.iBusWishbone_DAT_MISO  (litedramcore_ibus_dat_r),
-	.iBusWishbone_ERR       (litedramcore_ibus_err),
-	.reset                  ((sys_rst | litedramcore_reset)),
-	.softwareInterrupt      (1'd0),
-	.timerInterrupt         (1'd0),
+	.clk         (sys_clk),
+	.i_dbus_ack  (litedramcore_dbus_ack),
+	.i_dbus_rdt  (litedramcore_dbus_dat_r),
+	.i_ibus_ack  (litedramcore_ibus_ack),
+	.i_ibus_rdt  (litedramcore_ibus_dat_r),
+	.i_rst       ((sys_rst | litedramcore_reset)),
+	.i_timer_irq (1'd0),
 
 	// Outputs.
-	.dBusWishbone_ADR       (litedramcore_dbus_adr),
-	.dBusWishbone_BTE       (litedramcore_dbus_bte),
-	.dBusWishbone_CTI       (litedramcore_dbus_cti),
-	.dBusWishbone_CYC       (litedramcore_dbus_cyc),
-	.dBusWishbone_DAT_MOSI  (litedramcore_dbus_dat_w),
-	.dBusWishbone_SEL       (litedramcore_dbus_sel),
-	.dBusWishbone_STB       (litedramcore_dbus_stb),
-	.dBusWishbone_WE        (litedramcore_dbus_we),
-	.iBusWishbone_ADR       (litedramcore_ibus_adr),
-	.iBusWishbone_BTE       (litedramcore_ibus_bte),
-	.iBusWishbone_CTI       (litedramcore_ibus_cti),
-	.iBusWishbone_CYC       (litedramcore_ibus_cyc),
-	.iBusWishbone_DAT_MOSI  (litedramcore_ibus_dat_w),
-	.iBusWishbone_SEL       (litedramcore_ibus_sel),
-	.iBusWishbone_STB       (litedramcore_ibus_stb),
-	.iBusWishbone_WE        (litedramcore_ibus_we)
+	.o_dbus_adr  (litedramcore_dbus_adr),
+	.o_dbus_cyc  (litedramcore_dbus_cyc),
+	.o_dbus_dat  (litedramcore_dbus_dat_w),
+	.o_dbus_sel  (litedramcore_dbus_sel),
+	.o_dbus_we   (litedramcore_dbus_we),
+	.o_ibus_adr  (litedramcore_ibus_adr),
+	.o_ibus_cyc  (litedramcore_ibus_cyc)
 );
 
 //------------------------------------------------------------------------------
@@ -13915,5 +13944,5 @@ FDPE #(
 endmodule
 
 // -----------------------------------------------------------------------------
-//  Auto-Generated by LiteX on 2026-12-12 17:19:38.
+//  Auto-Generated by LiteX on 2026-12-12 18:06:36.
 //------------------------------------------------------------------------------

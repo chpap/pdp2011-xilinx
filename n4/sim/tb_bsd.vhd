@@ -1,13 +1,13 @@
 --
--- Testbench for the n4bsd ram disk build: flash (with an LZ4 test image) -> flashload ->
--- DDR2 (simulated litedram) -> sdemu -> rh11 -> pdp2011 boot rom -> boot block runs
--- from DDR2 main memory and prints on the console (sw0 on: KL11 on the uart pins).
+-- Testbench for the n4bsd build: simulated litedram (sim/litedram_sim.vhd) as main
+-- memory, a behavioural SD card on the microSD pins, and the console (sw0 on: KL11 on the
+-- uart pins) decoded and printed. The card's sector 0 holds a small boot block that
+-- prints "BOOT OK" from DDR2 main memory, so a full run shows the pdp2011 boot rom, the
+-- rh70 reading the card, and the cpu executing out of the DDR2.
 --
 library IEEE;
 use IEEE.STD_LOGIC_1164.ALL;
 use IEEE.NUMERIC_STD.ALL;
-use work.startupe2_sim_pkg.all;
-use work.flash_image_pkg.all;
 
 entity tb_bsd is
 end tb_bsd;
@@ -18,24 +18,54 @@ architecture sim of tb_bsd is
    signal led : std_logic_vector(15 downto 0);
    signal sw : std_logic_vector(2 downto 0) := "001";
    signal txd : std_logic;
-   signal qspi_cs : std_logic;
-   signal qspi_dq : std_logic_vector(3 downto 0);
+   signal sd_sck, sd_cmd, sd_dat3 : std_logic;
+   signal sd_dat0 : std_logic := '1';
    signal ddram_dq : std_logic_vector(15 downto 0);
    signal ddram_dqs_p, ddram_dqs_n : std_logic_vector(1 downto 0);
-   constant offset : integer := 16#400000#;
-   constant bit_time : time := 1 sec / 38400;
+   constant bit_time : time := 1 sec / 230400;
+
+   type card_t is array(0 to 16 * 512 - 1) of std_logic_vector(7 downto 0);
+   type words_t is array(natural range <>) of integer;
+   -- boot block, loaded at 0 by the boot rom:
+   constant prog : words_t := (
+      8#012701#, 8#000100#,        -- mov #100,r1
+      8#112100#,                   -- 4: movb (r1)+,r0
+      8#001406#,                   -- beq 24
+      8#105737#, 8#177564#,        -- 10: tstb @#177564
+      8#100375#,                   -- bpl 10
+      8#110037#, 8#177566#,        -- movb r0,@#177566
+      8#000770#,                   -- br 4
+      8#000000#);                  -- 24: halt
+   constant msg : string := "BOOT OK";
+
+   function init_card return card_t is
+      variable c : card_t := (others => x"00");
+   begin
+      for i in prog'range loop
+         c(2 * i) := std_logic_vector(to_unsigned(prog(i) mod 256, 8));
+         c(2 * i + 1) := std_logic_vector(to_unsigned(prog(i) / 256, 8));
+      end loop;
+      for i in msg'range loop
+         c(8#100# + i - 1) := std_logic_vector(to_unsigned(character'pos(msg(i)), 8));
+      end loop;
+      c(8#100# + msg'length) := x"0d";
+      c(8#100# + msg'length + 1) := x"0a";
+      for i in 512 to c'high loop
+         c(i) := std_logic_vector(to_unsigned((i * 7) mod 251, 8));
+      end loop;
+      return c;
+   end function;
 begin
    clk <= not clk after 5 ns;
 
    dut: entity work.n4bsd
-   generic map(ramdisk => 1, rh_type => 4, have_vt => 0)
+   generic map(rh_type => 6, have_vt => 0, cons_bps => 230400)
    port map(
       led => led, sw => sw,
       uart_txd => txd, uart_rxd => '1',
       ps2_clk => '1', ps2_data => '1',
       vga_r => open, vga_g => open, vga_b => open, vga_hs => open, vga_vs => open,
-      sd_reset => open, sd_sck => open, sd_cmd => open, sd_dat0 => '1', sd_dat3 => open,
-      qspi_cs => qspi_cs, qspi_dq => qspi_dq,
+      sd_reset => open, sd_sck => sd_sck, sd_cmd => sd_cmd, sd_dat0 => sd_dat0, sd_dat3 => sd_dat3,
       ddram_a => open, ddram_ba => open, ddram_ras_n => open, ddram_cas_n => open,
       ddram_we_n => open, ddram_cs_n => open, ddram_dm => open, ddram_dq => ddram_dq,
       ddram_dqs_p => ddram_dqs_p, ddram_dqs_n => ddram_dqs_n,
@@ -43,39 +73,95 @@ begin
       clk100mhz => clk, cpu_resetn => resetn
    );
 
--- spi flash, read command 0x03 only
-   process
-      variable sh : std_logic_vector(31 downto 0);
-      variable a : integer;
-      variable byte : integer;
-   begin
-      qspi_dq(1) <= 'Z';
-      wait until qspi_cs = '0';
-      for i in 0 to 31 loop
-         wait until rising_edge(sim_cclk) or qspi_cs = '1';
-         exit when qspi_cs = '1';
-         sh := sh(30 downto 0) & qspi_dq(0);
-      end loop;
-      if qspi_cs = '0' then
-         assert sh(31 downto 24) = x"03" report "flash: unexpected command" severity error;
-         a := to_integer(unsigned(sh(23 downto 0)));
-         report "flash: read from " & integer'image(a);
-         outer: loop
-            if a >= offset and a - offset <= flash_image'high then
-               byte := flash_image(a - offset);
-            else
-               byte := 255;
-            end if;
-            for b in 7 downto 0 loop
-               wait until falling_edge(sim_cclk) or qspi_cs = '1';
-               exit outer when qspi_cs = '1';
-               if (byte / 2**b) mod 2 = 1 then qspi_dq(1) <= '1'; else qspi_dq(1) <= '0'; end if;
-            end loop;
-            a := a + 1;
+-- SD card, SPI mode, SDHC. Every falling edge of sck: take mosi (set by the host at the
+-- rising edge before), and set miso for the host's next rising edge.
+   card: process
+      variable mem : card_t := init_card;
+      variable cmd : std_logic_vector(47 downto 0);
+      variable b : std_logic;
+      variable idle : boolean := true;
+      variable r1 : std_logic_vector(7 downto 0);
+      variable arg : integer;
+      variable byte : std_logic_vector(7 downto 0);
+
+      procedure x(o : std_logic; i : out std_logic) is
+      begin
+         wait until falling_edge(sd_sck);
+         i := sd_cmd;
+         sd_dat0 <= o;
+      end procedure;
+
+      procedure send(v : std_logic_vector(7 downto 0)) is
+         variable d : std_logic;
+      begin
+         for k in 7 downto 0 loop
+            x(v(k), d);
          end loop;
-         report "flash: deselected at " & integer'image(a);
-      end if;
-      wait until qspi_cs = '1';
+      end procedure;
+   begin
+      sd_dat0 <= '1';
+      loop
+         loop
+            x('1', b);
+            exit when b = '0' and sd_dat3 = '0';
+         end loop;
+         cmd(47) := '0';
+         for k in 46 downto 0 loop
+            x('1', b);
+            cmd(k) := b;
+         end loop;
+         arg := to_integer(unsigned(cmd(39 downto 8)));
+         if idle then r1 := x"01"; else r1 := x"00"; end if;
+         send(x"ff");
+         case to_integer(unsigned(cmd(45 downto 40))) is
+            when 0 =>
+               idle := true;
+               send(x"01");
+            when 8 =>
+               send(r1); send(x"00"); send(x"00"); send(x"01"); send(cmd(15 downto 8));
+            when 55 | 16 =>
+               send(r1);
+            when 41 | 1 =>
+               idle := false;
+               send(x"00");
+            when 58 =>
+               send(r1); send(x"c0"); send(x"ff"); send(x"80"); send(x"00");
+            when 17 =>
+               report "sd: read sector " & integer'image(arg);
+               send(r1);
+               send(x"ff"); send(x"ff");
+               send(x"fe");
+               for k in 0 to 511 loop
+                  send(mem((arg mod 16) * 512 + k));
+               end loop;
+               send(x"ff"); send(x"ff");
+            when 24 =>
+               report "sd: write sector " & integer'image(arg);
+               send(r1);
+               loop
+                  x('1', b);
+                  exit when b = '0';
+               end loop;
+               for k in 0 to 511 loop
+                  for j in 7 downto 0 loop
+                     x('1', b);
+                     byte(j) := b;
+                  end loop;
+                  mem((arg mod 16) * 512 + k) := byte;
+               end loop;
+               for k in 0 to 14 loop
+                  x('1', b);
+               end loop;
+               x('1', b);                                            -- last crc bit
+               send("11100101");                                     -- data accepted
+               for k in 0 to 15 loop
+                  x('0', b);                                         -- busy
+               end loop;
+               x('1', b);
+            when others =>
+               send(r1 or x"04");
+         end case;
+      end loop;
    end process;
 
 -- console
@@ -105,10 +191,8 @@ begin
 
    process
    begin
-      wait for 1 ms;
-      report "led " & to_hstring(led);
       loop
-         wait for 2 ms;
+         wait for 5 ms;
          report "led " & to_hstring(led);
       end loop;
    end process;

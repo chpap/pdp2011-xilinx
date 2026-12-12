@@ -141,7 +141,7 @@ signal read_ack : std_logic;
 signal read_done : std_logic;
 signal write_start : std_logic;
 signal write_ack : std_logic;
-signal write_done : std_logic;
+signal write_done : std_logic := '0';                            -- power-up value, as on the fpga (simulation started at U)
 signal card_error : std_logic;
 
 signal notnow : std_logic := '0';

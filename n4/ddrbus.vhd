@@ -2,10 +2,11 @@
 -- PDP2011 main memory in the Nexys A7 DDR2, through the LiteDRAM native port.
 --
 -- Like sdram.vhd on the Altera boards, this module makes the cpu clock: every cpu cycle
--- is cpuclk high for h_cycles, then low for at least l_cycles of the 100MHz LiteDRAM
+-- is cpuclk high for h_cycles, then low for at least l_cycles of the 75MHz LiteDRAM
 -- system clock. When the cpu (or a dma master) addresses memory, the low half is
 -- stretched until the DDR2 access is done, so the rest of PDP2011 never sees the latency.
--- Unstretched, the cpu runs at 100/(h+l) MHz = 12.5MHz.
+-- Read data from memory is held stable for settle_cycles before the rising edge, like the
+-- half cycle a block ram on the falling edge gives (the cpu's dati paths are long).
 --
 -- A direct-mapped write-through cache of 64-bit lines (2**cache_log2 lines, in block
 -- ram) hides most of the read latency; cache_log2 = 0 disables it. Every bus master goes
@@ -23,6 +24,7 @@ entity ddrbus is
    generic(
       h_cycles : integer range 2 to 15 := 4;
       l_cycles : integer range 3 to 15 := 4;
+      settle_cycles : integer range 1 to 15 := 3;                    -- read data is stable this long before cpuclk rises
       cache_log2 : integer range 0 to 13 := 12
    );
    port(
@@ -276,7 +278,12 @@ begin
 
 -- end of the low half: the next rising edge
                when s_fin =>
-                  if lowcount >= l_cycles - 1 then
+                  if count < settle_cycles - 1 then
+                     count <= count + 1;                             -- count is 0 here: it was cleared when cpuclk fell
+                     if lowcount /= 15 then
+                        lowcount <= lowcount + 1;
+                     end if;
+                  elsif lowcount >= l_cycles - 1 then
                      cpuclk_r <= '1';
                      count <= 0;
                      state <= s_high;

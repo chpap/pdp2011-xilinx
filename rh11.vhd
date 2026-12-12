@@ -1376,13 +1376,13 @@ begin
                         bus_master_dato <= sdcard_xfer_out;
                         bus_master_control_dato <= '0';
                      end if;
-                     sdcard_xfer_addr <= sdcard_xfer_addr + 1;
+                     sdcard_xfer_addr <= (sdcard_xfer_addr + 1) mod 256;      -- wraps, as in hardware
 
 
                   when busmaster_read =>
                      if sectorcounter /= "000000000" then
                         work_bar <= work_bar + 1;
-                        sdcard_xfer_addr <= sdcard_xfer_addr + 1;
+                        sdcard_xfer_addr <= (sdcard_xfer_addr + 1) mod 256;      -- wraps, as in hardware
                         sectorcounter <= sectorcounter - 1;
 
                         if have_rh70 = 1 then
@@ -1461,7 +1461,7 @@ begin
                            sdcard_xfer_in <= bus_master_dati;
                         end if;
                         sdcard_xfer_write <= '1';
-                        sdcard_xfer_addr <= sdcard_xfer_addr + 1;
+                        sdcard_xfer_addr <= (sdcard_xfer_addr + 1) mod 256;      -- wraps, as in hardware
 
                         if sectorcounter /= "000000001" then
                            work_bar <= work_bar + 1;
@@ -1494,7 +1494,7 @@ begin
                         busmaster_state <= busmaster_write_wait;
                      else
                         sdcard_xfer_in <= (others => '0');
-                        sdcard_xfer_addr <= sdcard_xfer_addr + 1;
+                        sdcard_xfer_addr <= (sdcard_xfer_addr + 1) mod 256;      -- wraps, as in hardware
                         sdcard_xfer_write <= '1';
                      end if;
 

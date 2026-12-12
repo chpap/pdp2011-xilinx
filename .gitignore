@@ -171,3 +171,4 @@ hx8k/sim/work/
 *.ghw
 *.vcd
 n4/build-bsd/
+n4/build-sim/

@@ -36,7 +36,7 @@ entity n4bsd is
       cache_log2 : integer range 0 to 13 := 12;                      -- 2**n 64-bit lines; 12 = 32KB
       bootrom : integer range 0 to 3 := boot_pdp2011;
       have_vt : integer range 0 to 1 := 1;                           -- 0 = no vt, console on the usb-uart only
-      cons_bps : integer range 1200 to 38400 := 38400
+      cons_bps : integer range 1200 to 230400 := 38400
    );
    port(
       led : out std_logic_vector(15 downto 0);
