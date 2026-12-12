@@ -11,11 +11,8 @@
 -- ram) hides most of the read latency; cache_log2 = 0 disables it. Every bus master goes
 -- through this one port, so dma needs no snooping.
 --
--- A second client (the ram disk, see sdemu.vhd) gets 64-bit accesses in between cpu
--- cycles; it bypasses the cache and must use addresses outside main memory.
---
 -- DDR2 layout, in 64-bit native words: 0 .. 2**19-1 = the 4MB pdp11 22-bit physical
--- space; the ram disk lives above that.
+-- space; the rest of the 128MB is unused.
 --
 
 library IEEE;
@@ -41,15 +38,6 @@ entity ddrbus is
       cpuclk : out std_logic;
       cpureset : out std_logic;
       ext_reset : in std_logic;                                      -- '1' resets the pdp11 (button)
-      hold_reset : in std_logic := '0';                              -- '1' keeps the pdp11 in reset (ram disk loading)
-
--- second client: 64-bit accesses (ram disk)
-      d_req : in std_logic := '0';
-      d_we : in std_logic := '0';
-      d_addr : in std_logic_vector(23 downto 0) := (others => '0');
-      d_wdata : in std_logic_vector(63 downto 0) := (others => '0');
-      d_rdata : out std_logic_vector(63 downto 0);
-      d_ack : out std_logic;                                         -- one clk pulse when the access is done
 
 -- litedram native port
       cmd_valid : out std_logic;
@@ -76,7 +64,7 @@ constant idx_bits : integer := cache_log2;
 constant tag_bits : integer := 19 - cache_log2;
 constant cache_lines : integer := 2**cache_log2;
 
-type state_type is (s_high, s_low, s_decide, s_rdwait, s_wrwait, s_fin, s_dcmd, s_dwait);
+type state_type is (s_high, s_low, s_decide, s_rdwait, s_wrwait, s_fin);
 signal state : state_type := s_high;
 
 signal count : integer range 0 to 15 := 0;
@@ -97,7 +85,6 @@ signal l_addr : std_logic_vector(21 downto 0);
 signal l_dato : std_logic_vector(15 downto 0);
 signal l_byte : std_logic;
 signal l_write : std_logic;
-signal d_served : std_logic := '0';                                 -- one ram disk access per cpu cycle at most
 
 -- cache
 subtype line_type is std_logic_vector(63 downto 0);
@@ -189,7 +176,6 @@ begin
    begin
       if rising_edge(clk) then
          c_we <= '0';
-         d_ack <= '0';
 
          if cmd_valid_r = '1' and cmd_ready = '1' then
             cmd_valid_r <= '0';
@@ -212,7 +198,6 @@ begin
             case state is
 
                when s_high =>
-                  d_served <= '0';
                   if count = h_cycles - 1 then
                      cpuclk_r <= '0';
                      count <= 0;
@@ -289,29 +274,14 @@ begin
                      state <= s_fin;
                   end if;
 
--- end of the low half: serve the ram disk if it wants something, then the next rising edge
+-- end of the low half: the next rising edge
                when s_fin =>
-                  if d_req = '1' and d_served = '0' then
-                     d_served <= '1';
-                     cmd_addr <= d_addr;
-                     cmd_we <= d_we;
-                     cmd_valid_r <= '1';
-                     cmd_done <= '0';
-                     if d_we = '1' then
-                        wdata_data <= d_wdata;
-                        wdata_we <= (others => '1');
-                        wdata_valid_r <= '1';
-                        wdata_done <= '0';
-                     else
-                        wdata_done <= '1';
-                     end if;
-                     state <= s_dwait;
-                  elsif lowcount >= l_cycles - 1 then
+                  if lowcount >= l_cycles - 1 then
                      cpuclk_r <= '1';
                      count <= 0;
                      state <= s_high;
                      if reset_r = '1' then
-                        if init_done = '1' and hold_reset = '0' then
+                        if init_done = '1' then
                            if resetcount = 0 then
                               reset_r <= '0';
                            else
@@ -319,32 +289,13 @@ begin
                            end if;
                         end if;
                      end if;
-                     if ext_reset = '1' or hold_reset = '1' then
+                     if ext_reset = '1' then
                         reset_r <= '1';
                         resetcount <= 255;
                      end if;
                   else
                      lowcount <= lowcount + 1;
                   end if;
-
-               when s_dwait =>
-                  if d_we = '1' then
-                     if (cmd_done = '1' or (cmd_valid_r = '1' and cmd_ready = '1'))
-                     and (wdata_done = '1' or (wdata_valid_r = '1' and wdata_ready = '1')) then
-                        d_ack <= '1';
-                        state <= s_dcmd;
-                     end if;
-                  else
-                     if rdata_valid = '1' then
-                        d_rdata <= rdata_data;
-                        d_ack <= '1';
-                        state <= s_dcmd;
-                     end if;
-                  end if;
-
--- one idle cycle so the client can drop d_req after the ack
-               when s_dcmd =>
-                  state <= s_fin;
 
             end case;
          end if;

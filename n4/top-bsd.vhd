@@ -16,10 +16,7 @@
 -- Nexys 4 DDR / Nexys A7-100T: the smallest PDP2011 that runs 2.11BSD.
 --   cpu: 11/70 by default (mmu, split i/d, 22-bit), with fp11
 --   memory: 3840KB in the DDR2 (LiteDRAM core, litedram_core.v), behind a block ram cache
---   disk: RH70 + RP06 (rh_type), on
---      ramdisk = 0: the microSD slot
---      ramdisk = 1: a ram disk in the DDR2 above main memory (sdemu.vhd), loaded at
---                   power-up from an LZ4 image in the QSPI flash (flashload.vhd)
+--   disk: RH70 + RP06 (rh_type) on the microSD slot
 --   console: KL11 -> built-in VT100/VT52 terminal on VGA + USB keyboard; sw0 = USB-UART
 --   KW11-L line clock, pdp2011 boot rom (boots the first disk found)
 --
@@ -35,11 +32,10 @@ entity n4bsd is
    generic(
       modelcode : integer range 0 to 255 := 70;
       have_fp : integer range 0 to 2 := 2;                           -- 2 = fp11 if the model has one
-      ramdisk : integer range 0 to 1 := 0;                           -- 0 = microSD, 1 = DDR2 ram disk
       rh_type : integer range 1 to 7 := 6;                           -- 4 = RP04/05, 6 = RP06
       cache_log2 : integer range 0 to 13 := 12;                      -- 2**n 64-bit lines; 12 = 32KB
       bootrom : integer range 0 to 3 := boot_pdp2011;
-      flash_offset : integer := 16#400000#;                          -- ram disk image location in the QSPI flash
+      have_vt : integer range 0 to 1 := 1;                           -- 0 = no vt, console on the usb-uart only
       cons_bps : integer range 1200 to 38400 := 38400
    );
    port(
@@ -63,9 +59,6 @@ entity n4bsd is
       sd_cmd : out std_logic;                                        -- mosi
       sd_dat0 : in std_logic;                                        -- miso
       sd_dat3 : out std_logic;                                       -- cs
-
-      qspi_cs : out std_logic;
-      qspi_dq : inout std_logic_vector(3 downto 0);
 
       ddram_a : out std_logic_vector(12 downto 0);
       ddram_ba : out std_logic_vector(2 downto 0);
@@ -129,27 +122,6 @@ component litedram_core is
    );
 end component;
 
-component STARTUPE2 is
-   port(
-      CFGCLK : out std_logic;
-      CFGMCLK : out std_logic;
-      EOS : out std_logic;
-      PREQ : out std_logic;
-      CLK : in std_logic;
-      GSR : in std_logic;
-      GTS : in std_logic;
-      KEYCLEARB : in std_logic;
-      PACK : in std_logic;
-      USRCCLKO : in std_logic;
-      USRCCLKTS : in std_logic;
-      USRDONEO : in std_logic;
-      USRDONETS : in std_logic
-   );
-end component;
-
-constant disk_base : integer := 16#80000#;                           -- 4MB, in 64-bit words
-constant disk_sectors : integer := 253952;                           -- the other 124MB
-
 signal clk50mhz : std_logic := '0';
 signal vtclkdiv : unsigned(1 downto 0) := "00";
 signal vtclk : std_logic := '0';
@@ -187,23 +159,9 @@ signal wdata_we : std_logic_vector(7 downto 0);
 signal rdata_valid, rdata_ready : std_logic;
 signal rdata_data : std_logic_vector(63 downto 0);
 
-signal d_req, d_we, d_ack : std_logic;
-signal d_addr : std_logic_vector(23 downto 0);
-signal d_wdata, d_rdata : std_logic_vector(63 downto 0);
-signal e_req, e_we : std_logic := '0';
-signal e_addr : std_logic_vector(23 downto 0) := (others => '0');
-signal e_wdata : std_logic_vector(63 downto 0) := (others => '0');
-signal l_req : std_logic := '0';
-signal l_addr : std_logic_vector(23 downto 0) := (others => '0');
-signal l_wdata : std_logic_vector(63 downto 0) := (others => '0');
-signal l_busy : std_logic := '0';
-signal l_status : std_logic_vector(3 downto 0) := "0000";
-signal l_progress : std_logic_vector(7 downto 0) := (others => '0');
-signal e_active : std_logic := '0';
 
 signal rh_cs, rh_mosi, rh_sclk, rh_miso : std_logic;
 signal rh_debug : std_logic_vector(3 downto 0);
-signal flash_sck : std_logic := '0';
 
 signal kl_tx, kl_rx, vt_tx, vt_rx : std_logic;
 signal vga_fb, vga_ht : std_logic;
@@ -306,13 +264,6 @@ begin
       cpuclk => cpuclk,
       cpureset => cpureset,
       ext_reset => ext_reset,
-      hold_reset => l_busy,
-      d_req => d_req,
-      d_we => d_we,
-      d_addr => d_addr,
-      d_wdata => d_wdata,
-      d_rdata => d_rdata,
-      d_ack => d_ack,
       cmd_valid => cmd_valid,
       cmd_ready => cmd_ready,
       cmd_we => cmd_we,
@@ -372,98 +323,15 @@ begin
       reset => cpureset
    );
 
--- disk: the microSD slot, or the ram disk
-   sdcard: if ramdisk = 0 generate
-      sd_reset <= '0';
-      sd_sck <= rh_sclk;
-      sd_cmd <= rh_mosi;
-      sd_dat3 <= rh_cs;
-      rh_miso <= sd_dat0;
-      d_req <= '0';
-      d_we <= '0';
-      d_addr <= (others => '0');
-      d_wdata <= (others => '0');
-      qspi_cs <= '1';
-      qspi_dq <= "11ZZ";
-   end generate;
-
-   ram: if ramdisk = 1 generate
-      sd_reset <= '1';                                               -- slot unpowered
-      sd_sck <= '0';
-      sd_cmd <= '1';
-      sd_dat3 <= '1';
-
-      emu: entity work.sdemu
-      generic map(
-         disk_base => disk_base,
-         disk_sectors => disk_sectors
-      )
-      port map(
-         sd_cs => rh_cs,
-         sd_sclk => rh_sclk,
-         sd_mosi => rh_mosi,
-         sd_miso => rh_miso,
-         d_req => e_req,
-         d_we => e_we,
-         d_addr => e_addr,
-         d_wdata => e_wdata,
-         d_rdata => d_rdata,
-         d_ack => d_ack,
-         activity => e_active,
-         clk => sysclk,
-         rst => sysrst
-      );
-
-      ldr: entity work.flashload
-      generic map(
-         flash_offset => flash_offset,
-         disk_base => disk_base,
-         disk_words => disk_sectors * 64
-      )
-      port map(
-         busy => l_busy,
-         status => l_status,
-         progress => l_progress,
-         flash_cs_n => qspi_cs,
-         flash_mosi => qspi_dq(0),
-         flash_miso => qspi_dq(1),
-         flash_sck => flash_sck,
-         d_req => l_req,
-         d_we => open,
-         d_addr => l_addr,
-         d_wdata => l_wdata,
-         d_ack => d_ack,
-         start => init_done,
-         clk => sysclk,
-         rst => sysrst
-      );
-      qspi_dq(1) <= 'Z';
-      qspi_dq(3 downto 2) <= "11";                                   -- hold#, wp# inactive
-
-      startup: STARTUPE2 port map(
-         CFGCLK => open,
-         CFGMCLK => open,
-         EOS => open,
-         PREQ => open,
-         CLK => '0',
-         GSR => '0',
-         GTS => '0',
-         KEYCLEARB => '1',
-         PACK => '0',
-         USRCCLKO => flash_sck,
-         USRCCLKTS => '0',
-         USRDONEO => '1',
-         USRDONETS => '1'
-      );
-
--- the loader owns the second ddr port until it is done, then the ram disk
-      d_req <= l_req when l_busy = '1' else e_req;
-      d_we <= '1' when l_busy = '1' else e_we;
-      d_addr <= l_addr when l_busy = '1' else e_addr;
-      d_wdata <= l_wdata when l_busy = '1' else e_wdata;
-   end generate;
+-- disk: the microSD slot
+   sd_reset <= '0';                                                  -- power the slot
+   sd_sck <= rh_sclk;
+   sd_cmd <= rh_mosi;
+   sd_dat3 <= rh_cs;
+   rh_miso <= sd_dat0;
 
 -- console terminal
+   vt: if have_vt = 1 generate
    vt0: vt10x port map(
       vga_hsync => vga_hs,
       vga_vsync => vga_vs,
@@ -487,12 +355,21 @@ begin
       clk50mhz => clk50mhz,
       reset => vtreset
    );
+   end generate;
+   novt: if have_vt = 0 generate
+      vga_hs <= '1';
+      vga_vs <= '1';
+      vga_fb <= '0';
+      vga_ht <= '0';
+      vt_tx <= '1';
+      vga_bl <= (others => '0');
+   end generate;
 
 -- console routing: vt by default, usb-uart when sw(0) is on; with sw(0) off the
 -- usb-uart carries the litedram calibration log
-   kl_rx <= uart_rxd when sw(0) = '1' else vt_tx;
+   kl_rx <= uart_rxd when sw(0) = '1' or have_vt = 0 else vt_tx;
    vt_rx <= kl_tx when sw(0) = '0' else '1';
-   uart_txd <= kl_tx when sw(0) = '1' else ldr_uart_tx;
+   uart_txd <= kl_tx when sw(0) = '1' or have_vt = 0 else ldr_uart_tx;
 
    vga_g <= "1111" when vga_fb = '1' else "1000" when vga_ht = '1' else "0000";
    vga_r <= "0000";
@@ -504,9 +381,8 @@ begin
    led(12) <= sw(0);
    led(11) <= init_done;
    led(10) <= init_error;
-   led(9) <= l_busy;
-   led(8) <= e_active;
-   led(7 downto 4) <= l_status when l_busy = '1' or ramdisk = 0 else rh_debug;
-   led(3 downto 0) <= l_progress(3 downto 0) when l_busy = '1' else l_status;
+   led(9 downto 8) <= "00";
+   led(7 downto 4) <= rh_debug;
+   led(3 downto 0) <= "0000";
 
 end implementation;

@@ -92,11 +92,5 @@ set_property -dict {PACKAGE_PIN B1 IOSTANDARD LVCMOS33} [get_ports sd_sck]
 set_property -dict {PACKAGE_PIN C1 IOSTANDARD LVCMOS33} [get_ports sd_cmd]
 set_property -dict {PACKAGE_PIN C2 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports sd_dat0]
 set_property -dict {PACKAGE_PIN D2 IOSTANDARD LVCMOS33} [get_ports sd_dat3]
-## QSPI configuration flash (its clock goes through STARTUPE2)
-set_property -dict {PACKAGE_PIN L13 IOSTANDARD LVCMOS33} [get_ports qspi_cs]
-set_property -dict {PACKAGE_PIN K17 IOSTANDARD LVCMOS33} [get_ports {qspi_dq[0]}]
-set_property -dict {PACKAGE_PIN K18 IOSTANDARD LVCMOS33} [get_ports {qspi_dq[1]}]
-set_property -dict {PACKAGE_PIN L14 IOSTANDARD LVCMOS33} [get_ports {qspi_dq[2]}]
-set_property -dict {PACKAGE_PIN M14 IOSTANDARD LVCMOS33} [get_ports {qspi_dq[3]}]
 ## the litedram system clock (made by its PLL from clk100mhz)
 create_clock -period 13.333 [get_nets sysclk]

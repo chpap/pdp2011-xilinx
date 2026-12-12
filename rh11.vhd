@@ -780,7 +780,11 @@ begin
 
                end if;
 
-               rmclock <= rmclock + 1;
+               if rmclock = 4095 then                                  -- wrap explicitly, for simulation
+                  rmclock <= 0;
+               else
+                  rmclock <= rmclock + 1;
+               end if;
                if rmclock = 0 then
                   if rmla_sc = "11111" then
                      rmla_sc <= "00000";

@@ -28,7 +28,7 @@ begin
    clk <= not clk after 5 ns;
 
    dut: entity work.n4bsd
-   generic map(ramdisk => 1, rh_type => 4)
+   generic map(ramdisk => 1, rh_type => 4, have_vt => 0)
    port map(
       led => led, sw => sw,
       uart_txd => txd, uart_rxd => '1',
@@ -92,8 +92,10 @@ begin
          wait for bit_time;
       end loop;
       c := c mod 128;
-      if c = 10 or n = 200 then
-         report "console: " & line_s(1 to n);
+      if c = 10 or c = 13 or n = 200 then
+         if n > 0 then
+            report "console: " & line_s(1 to n);
+         end if;
          n := 0;
       elsif c >= 32 then
          n := n + 1;

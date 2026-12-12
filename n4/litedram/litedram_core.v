@@ -10655,7 +10655,7 @@ end
 // Port 0 | Read: Sync  | Write: ---- | 
 reg [31:0] rom[0:7424];
 initial begin
-	$readmemh("litedram_core_rom.init", rom);
+	$readmemh("litedram/litedram_core_rom.init", rom);
 end
 reg [31:0] rom_dat0;
 always @(posedge sys_clk) begin
@@ -10670,7 +10670,7 @@ assign litedramcore_litedramcore_dat_r = rom_dat0;
 // Port 0 | Read: Sync  | Write: Sync | Mode: Write-First | Write-Granularity: 8
 reg [31:0] sram[0:2047];
 initial begin
-	$readmemh("litedram_core_sram.init", sram);
+	$readmemh("litedram/litedram_core_sram.init", sram);
 end
 reg [10:0] sram_adr0;
 always @(posedge sys_clk) begin : mem_write_block
