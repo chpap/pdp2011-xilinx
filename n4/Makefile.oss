@@ -1,7 +1,8 @@
 #
 # Nexys 4 DDR / Nexys A7-100T build with the open toolchain:
-#   GHDL (VHDL -> Verilog netlist) -> yosys synth_xilinx -> nextpnr-xilinx
+#   GHDL (VHDL -> Verilog netlist) -> yosys synth_xilinx -> nextpnr-himbaechel (xilinx uarch)
 #   -> prjxray fasm2frames -> xc7frames2bit
+# PNR=xilinx uses the older nextpnr-xilinx (openXC7) instead.
 #
 # Usage (from this directory; if this file is named Makefile.oss, add -f Makefile.oss
 # or rename it to Makefile):
@@ -15,15 +16,18 @@
 #                           -> build-bsd/n4bsd.bit
 #   options for SYS=bsd: MODEL=70 (or 44, 45...), RHTYPE=6 (4 = RP04, 7 = RP07),
 #                           CACHE=12 (2**n 64-bit lines, 0 = off), VT=0 (console on the USB-UART)
-#   make chipdb             only (re)build the nextpnr-xilinx chip database
+#   make chipdb             only (re)build the chip database for the selected place and route tool
+#   make PNR=xilinx         place and route with nextpnr-xilinx instead of nextpnr-himbaechel
 #   make clean
 #
-# Tool locations can be overridden on the command line; the defaults match the
-# openXC7 docker image (regymm/openxc7) that docker/Dockerfile is based on.
+# Tool locations can be overridden on the command line. The defaults are for a native
+# openXC7 install in /opt/openxc7 plus a nextpnr source build in /opt/nextpnr;
+# DOCKER=1 switches them to the paths inside the image from docker/Dockerfile.
 #
 
 SYS        ?= min
 PART       := xc7a100tcsg324-1
+DEVICE     := xc7a100t
 FAMILY     := artix7
 
 ifeq ($(SYS),bsd)
@@ -52,6 +56,9 @@ endif
 
 SRCDIR     := ..
 
+# place and route: himbaechel (nextpnr-himbaechel, xilinx uarch) or xilinx (nextpnr-xilinx)
+PNR        ?= himbaechel
+
 # tools
 DOCKER     ?= 0
 IMAGE      ?= pdp2011-oss
@@ -69,10 +76,23 @@ FRAMES2BIT ?= xc7frames2bit
 BBAEXPORT  ?= pypy3 $(NEXTPNR_XILINX_DIR)/lib/python/bbaexport.py
 BBASM      ?= bbasm
 PYTHON     ?= python3
+# nextpnr-himbaechel. Its chip database must be generated with the xilinx_gen.py and
+# bbasm of the same nextpnr version, so both come from the nextpnr source/build tree.
+NEXTPNR_SRC ?= /opt/nextpnr
+NEXTPNR_HB  ?= nextpnr-himbaechel
+HB_GEN      ?= pypy3 $(NEXTPNR_SRC)/himbaechel/uarch/xilinx/gen/xilinx_gen.py
+HB_BBASM    ?= $(NEXTPNR_SRC)/build/bba/bbasm
+# nextpnr-xilinx: the /opt/openxc7 install finds its own chipdb; the docker image needs it named
+XILINX_CHIPDB_OPT ?=
 LOADER     ?= openFPGALoader
 LOADER_BOARD ?= nexys_a7_100
 
 ifeq ($(DOCKER),1)
+# paths inside the pdp2011-oss image
+NEXTPNR_XILINX_DIR := /nextpnr-xilinx
+PRJXRAY_DB_DIR     := /nextpnr-xilinx/xilinx/external/prjxray-db
+BBAEXPORT          := pypy3 /nextpnr-xilinx/xilinx/python/bbaexport.py
+XILINX_CHIPDB_OPT  := --chipdb $(CHIPDB_DIR)/$(PART).bin
 # mount the whole source tree, since the vhdl lives one level up
 RUN := docker run --rm -u $(shell id -u):$(shell id -g) -v $(abspath $(SRCDIR)):/src -w /src/$(notdir $(CURDIR)) $(IMAGE)
 else
@@ -90,7 +110,13 @@ PKG        := $(SRCDIR)/pdp2011.vhd
 LIBSRCS    := $(filter-out $(PKG) $(SRCDIR)/ibv11_e1.vhd,$(wildcard $(SRCDIR)/*.vhd))
 SRCS       := $(PKG) $(LIBSRCS) $(BOARDSRCS)
 
+ifeq ($(PNR),himbaechel)
+CHIPDB     := $(CHIPDB_DIR)/chipdb-$(DEVICE).bin
+else ifeq ($(PNR),xilinx)
 CHIPDB     := $(CHIPDB_DIR)/$(PART).bin
+else
+$(error PNR must be himbaechel or xilinx)
+endif
 
 .PHONY: all chipdb prog clean distclean
 .DELETE_ON_ERROR:
@@ -110,22 +136,36 @@ $(BUILD)/$(TOP)-ghdl.v: $(SRCS) $(firstword $(MAKEFILE_LIST)) | $(BUILD)
 $(BUILD)/$(TOP).json: $(BUILD)/$(TOP)-ghdl.v $(VSRCS)
 	$(RUN) $(YOSYS) -q -l $(BUILD)/yosys.log -p "read_verilog $< $(VSRCS); synth_xilinx -flatten -abc9 -arch xc7 -top $(TOP); stat; write_json $@"
 
-# chip database for nextpnr-xilinx; built once (~150MB, a few minutes)
+# chip databases, built once
 chipdb: $(CHIPDB)
-$(CHIPDB):
+
+# nextpnr-himbaechel: ~40MB, under a minute
+$(CHIPDB_DIR)/chipdb-$(DEVICE).bin:
+	mkdir -p $(CHIPDB_DIR)
+	$(RUN) $(HB_GEN) --xray $(PRJXRAY_DB_DIR)/$(FAMILY) --device $(DEVICE) --bba $(CHIPDB_DIR)/chipdb-$(DEVICE).bba
+	$(RUN) $(HB_BBASM) --l $(CHIPDB_DIR)/chipdb-$(DEVICE).bba $@
+	rm -f $(CHIPDB_DIR)/chipdb-$(DEVICE).bba
+
+# nextpnr-xilinx: ~150MB, a few minutes
+$(CHIPDB_DIR)/$(PART).bin:
 	mkdir -p $(CHIPDB_DIR)
 	$(RUN) $(BBAEXPORT) --device $(PART) --bba $(CHIPDB_DIR)/$(PART).bba
 	$(RUN) $(BBASM) -l $(CHIPDB_DIR)/$(PART).bba $@
 	rm -f $(CHIPDB_DIR)/$(PART).bba
 
-# 3b. use the block rams' own clock inversion instead of a LUT inverter (see bram_clkinv.py)
+# 3b. nextpnr-xilinx only: use the block rams' own clock inversion instead of a LUT
+# inverter (see bram_clkinv.py). nextpnr-himbaechel does this itself while packing.
 $(BUILD)/$(TOP)-fixed.json: $(BUILD)/$(TOP).json bram_clkinv.py
 	$(RUN) $(PYTHON) bram_clkinv.py $< $@
 
 # 4. place and route
+ifeq ($(PNR),himbaechel)
+$(BUILD)/$(TOP).fasm: $(BUILD)/$(TOP).json $(XDC) $(CHIPDB)
+	$(RUN) $(NEXTPNR_HB) --device $(PART) --chipdb $(CHIPDB) -o xdc=$(XDC) --json $< -o fasm=$@ --log $(BUILD)/nextpnr.log $(NEXTPNR_FLAGS)
+else
 $(BUILD)/$(TOP).fasm: $(BUILD)/$(TOP)-fixed.json $(XDC) $(CHIPDB)
-	$(RUN) $(NEXTPNR) --xdc $(XDC) --json $< --fasm $@ --log $(BUILD)/nextpnr.log $(NEXTPNR_FLAGS)
-#	$(RUN) $(NEXTPNR) --chipdb $(CHIPDB) --xdc $(XDC) --json $< --fasm $@ --log $(BUILD)/nextpnr.log $(NEXTPNR_FLAGS)
+	$(RUN) $(NEXTPNR) $(XILINX_CHIPDB_OPT) --xdc $(XDC) --json $< --fasm $@ --log $(BUILD)/nextpnr.log $(NEXTPNR_FLAGS)
+endif
 
 # 5. bitstream
 $(BUILD)/$(TOP).frames: $(BUILD)/$(TOP).fasm
