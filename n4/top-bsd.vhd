@@ -131,6 +131,8 @@ signal vtpor : unsigned(7 downto 0) := (others => '0');
 signal sysclk : std_logic;                                           -- litedram user clock, 75MHz
 signal sysrst : std_logic;
 signal init_done : std_logic;
+signal dbg_rdcmd : unsigned(1 downto 0) := "00";
+signal dbg_rdata : unsigned(1 downto 0) := "00";
 signal init_error : std_logic;
 signal pll_locked : std_logic;
 signal ldr_uart_tx : std_logic;
@@ -381,8 +383,23 @@ begin
    led(12) <= sw(0);
    led(11) <= init_done;
    led(10) <= init_error;
-   led(9 downto 8) <= "00";
+-- DDR2 port debug: 9 cmd_valid, 8 wdata_valid (both live), 3-2 read commands accepted,
+-- 1-0 read data returned (both mod 4)
+   process(sysclk)
+   begin
+      if rising_edge(sysclk) then
+         if cmd_valid = '1' and cmd_ready = '1' and cmd_we = '0' then
+            dbg_rdcmd <= dbg_rdcmd + 1;
+         end if;
+         if rdata_valid = '1' then
+            dbg_rdata <= dbg_rdata + 1;
+         end if;
+      end if;
+   end process;
+   led(9) <= cmd_valid;
+   led(8) <= wdata_valid;
    led(7 downto 4) <= rh_debug;
-   led(3 downto 0) <= "0000";
+   led(3 downto 2) <= std_logic_vector(dbg_rdcmd);
+   led(1 downto 0) <= std_logic_vector(dbg_rdata);
 
 end implementation;
