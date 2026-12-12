@@ -59,6 +59,10 @@ endif
 
 SRCDIR     := ..
 
+# no distributed (LUT) RAM: the CPU register files in LUT RAM came out with stuck bits
+# from the open flow (registers in flip-flops instead; SYNTH_FLAGS= to allow it again)
+SYNTH_FLAGS ?= -nolutram
+
 # place and route: himbaechel (nextpnr-himbaechel, xilinx uarch) or xilinx (nextpnr-xilinx)
 PNR        ?= himbaechel
 
@@ -137,7 +141,7 @@ $(BUILD)/$(TOP)-ghdl.v: $(SRCS) $(firstword $(MAKEFILE_LIST)) | $(BUILD)
 
 # 3. map to 7-series cells
 $(BUILD)/$(TOP).json: $(BUILD)/$(TOP)-ghdl.v $(VSRCS)
-	$(RUN) $(YOSYS) -q -l $(BUILD)/yosys.log -p "read_verilog $<; $(if $(VSRCS),read_verilog -sv $(VSRCS);) synth_xilinx -flatten -abc9 -arch xc7 -top $(TOP); stat; write_json $@"
+	$(RUN) $(YOSYS) -q -l $(BUILD)/yosys.log -p "read_verilog $<; $(if $(VSRCS),read_verilog -sv $(VSRCS);) synth_xilinx -flatten -abc9 -arch xc7 $(SYNTH_FLAGS) -top $(TOP); stat; write_json $@"
 
 # chip databases, built once
 chipdb: $(CHIPDB)
