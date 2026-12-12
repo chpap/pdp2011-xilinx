@@ -1,0 +1,115 @@
+--- a/unibus.vhd
++++ b/unibus.vhd
+@@ -1151,7 +1151,7 @@
+ 
+ signal nclk : std_logic;
+ 
+-signal have_oddabort : integer range 0 to 1;
++signal have_oddabort : integer range 0 to 255;                         -- must match the mmu port subtype (ghdl)
+ 
+ signal have_m9312h_minc : integer range 0 to 1 := 0;
+ signal have_m9312l_minc : integer range 0 to 1 := 0;
+--- a/cpu.vhd
++++ b/cpu.vhd
+@@ -246,14 +246,14 @@
+ signal addr : std_logic_vector(15 downto 0);
+ 
+ -- psw
+-signal psw : std_logic_vector(15 downto 0) := init_psw;
++signal psw : std_logic_vector(15 downto 0);                                -- set on reset; no init from a port (ghdl)
+ signal pswmf : std_logic_vector(15 downto 4);
+ signal psw_delayedupdate : std_logic_vector(15 downto 0);
+ signal psw_delayedupdate_even : std_logic;
+ signal psw_delayedupdate_odd : std_logic;
+ 
+ -- pc
+-signal r7 : std_logic_vector(15 downto 0) := init_r7;
++signal r7 : std_logic_vector(15 downto 0);                                 -- set on reset; no init from a port (ghdl)
+ signal r7p2 : std_logic_vector(15 downto 0);
+ signal r0 : std_logic_vector(15 downto 0);
+ 
+@@ -3872,6 +3872,8 @@
+       variable result : std_logic_vector(15 downto 0);
+       variable result8 : std_logic_vector(7 downto 0);
+    begin
++      result := (others => '0');                          -- avoid a latch (ghdl)
++      result8 := (others => '0');
+       ir_byte <= '0';
+       ir_store <= '1';
+       if ir_sop = '1' then
+@@ -4514,7 +4516,7 @@
+                alu_psw(1) <= '0';
+                alu_psw(0) <= alu_input(0);
+ 
+-            when '1' =>                                              -- wrtlck
++            when others =>                                           -- wrtlck; '1' (was a separate others => null, a latch for ghdl)
+                result := alu_input;
+                alu_output <= result;
+                alu_psw(3) <= alu_input(15);
+@@ -4526,8 +4528,6 @@
+                alu_psw(1) <= '0';
+                alu_psw(0) <= psw(0);
+ 
+-            when others =>
+-               null;
+          end case;
+ 
+ 
+--- a/cpuregs.vhd
++++ b/cpuregs.vhd
+@@ -60,8 +60,8 @@
+ 
+ begin
+ 
+-   r0 <= regs(conv_integer(0)) when r0s = '0' else
+-       regs(conv_integer(8));
++   r0 <= regs(0) when r0s = '0' else
++       regs(8);
+ 
+    r_loc <=
+       raddr(3 downto 0) when raddr(2 downto 1) /= "11" else                           -- kernel 0-5 loc 0-5, u 0-5 loc 8-13
+--- a/vt.vhd
++++ b/vt.vhd
+@@ -33,7 +33,7 @@
+       rx : in std_logic;                                             -- receive
+       rts : out std_logic;                                           -- request to send
+       cts : in std_logic := '0';                                     -- clear to send
+-      bps : in integer range 1200 to 230400 := 9600;                 -- bps rate - don't set to more than 38400
++      bps : in integer range 300 to 230400 := 9600;                 -- bps rate - don't set to more than 38400
+       force7bit : in integer range 0 to 1 := 0;                      -- zero out high order bit on transmission and reception
+       rtscts : in integer range 0 to 1 := 0;                         -- conditional compilation switch for rts and cts signals; also implies to include core that implements a silo buffer
+ 
+--- a/pdp2011.vhd
++++ b/pdp2011.vhd
+@@ -381,7 +381,7 @@
+       rx : in std_logic;                                             -- receive
+       rts : out std_logic;                                           -- request to send
+       cts : in std_logic := '0';                                     -- clear to send
+-      bps : in integer range 1200 to 230400 := 9600;                 -- bps rate - don't set to more than 38400
++      bps : in integer range 300 to 230400 := 9600;                 -- bps rate - don't set to more than 38400
+       force7bit : in integer range 0 to 1 := 0;                      -- zero out high order bit on transmission and reception
+       rtscts : in integer range 0 to 1 := 0;                         -- conditional compilation switch for rts and cts signals; also implies to include core that implements a silo buffer
+ 
+--- a/xu.vhd
++++ b/xu.vhd
+@@ -135,7 +135,7 @@
+       have_kl11 : in integer range 0 to 1;
+       have_kl11_force7bit : in integer range 0 to 1;
+       have_kl11_rtscts : in integer range 0 to 1;
+-      have_kl11_bps : in integer range 1200 to 230400;
++      have_kl11_bps : in integer range 300 to 230400;
+ 
+       reset : in std_logic;
+ 
+--- a/xu28m.vhd
++++ b/xu28m.vhd
+@@ -100,6 +100,9 @@
+                      when "11" =>                                    -- read flags
+                         bus_dati <= "00000000000000" & hdx & fdx;
+ 
++                     when others =>                                  -- needed for std_logic (ghdl)
++                        null;
++
+                   end case;
+                end if;
+ 

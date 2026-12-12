@@ -1,0 +1,13 @@
+10 REM point: regular graph
+20 DISPLAY_CLEAR
+30 REGION('upper',1)
+40 WINDOW('exact',0,-1.2,511,1.2)
+50 I=0
+60 X=0
+70 I=I+.01
+80 X=X+1
+90 IF X<511 THEN  GO TO 110
+100 X=0
+110 Y=SIN(I*PI)
+120 POINT(,X,Y)
+130 GO TO 70

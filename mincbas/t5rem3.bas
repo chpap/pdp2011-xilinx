@@ -1,0 +1,6 @@
+10 FOR I=0 TO 30
+20 TEST_LISTENERS(C,I)
+30 IF C=0 THEN  GO TO 60
+40 PRINT "running local_instr(";I;")"
+50 LOCAL_INSTR(I)
+60 NEXT I

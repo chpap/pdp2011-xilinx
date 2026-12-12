@@ -1,0 +1,124 @@
+## Nexys A7 / Nexys 4 DDR constraints, converted from n4.ucf (Nexys 3, Spartan-6)
+## Signals are mapped by function (the same switch, LED, button or connector), not by pin name.
+## Port names are unchanged, so the existing top level can be kept.
+
+## Clock signal (100 MHz)
+set_property -dict {PACKAGE_PIN E3 IOSTANDARD LVCMOS33} [get_ports clkin]
+create_clock -period 10.000 -name sys_clk_pin -waveform {0.000 5.000} -add [get_ports clkin]
+
+## ---------------------------------------------------------------------------
+## Cellular RAM (psdram_*): NOT AVAILABLE on the Nexys A7 / Nexys 4 DDR.
+## That board has DDR2 SDRAM (MIG controller needed) instead of the Micron PSRAM.
+## Remove these ports from the top level (or put them on Pmod pins), otherwise
+## Vivado stops at write_bitstream with errors about unconstrained/unplaced ports.
+## psdram_oe, psdram_we, psdram_adv, psdram_wait, psdram_clk, psdram_cs,
+## psdram_cre, psdram_ub, psdram_lb, psdram_addr[22:0], psdram_data[15:0]
+## ---------------------------------------------------------------------------
+
+## USB HID (PS/2) - the A7 has a single PS/2 port (keyboard OR mouse on a USB hub)
+set_property -dict {PACKAGE_PIN F4 IOSTANDARD LVCMOS33 PULLUP true} [get_ports ps2k_c]
+set_property -dict {PACKAGE_PIN B2 IOSTANDARD LVCMOS33 PULLUP true} [get_ports ps2k_d]
+## The A7 has no second PS/2 channel for the mouse. Remove ps2m_c/ps2m_d from the top level,
+## or route them to free Pmod pins, e.g. JB1/JB2:
+#set_property -dict {PACKAGE_PIN D14 IOSTANDARD LVCMOS33 PULLUP true} [get_ports ps2m_c]
+#set_property -dict {PACKAGE_PIN F16 IOSTANDARD LVCMOS33 PULLUP true} [get_ports ps2m_d]
+
+## USB-RS232 interface
+set_property -dict {PACKAGE_PIN C4 IOSTANDARD LVCMOS33} [get_ports rx]
+set_property -dict {PACKAGE_PIN D4 IOSTANDARD LVCMOS33} [get_ports tx]
+
+## 7-segment display
+set_property -dict {PACKAGE_PIN T10 IOSTANDARD LVCMOS33} [get_ports {seg[0]}]
+set_property -dict {PACKAGE_PIN R10 IOSTANDARD LVCMOS33} [get_ports {seg[1]}]
+set_property -dict {PACKAGE_PIN K16 IOSTANDARD LVCMOS33} [get_ports {seg[2]}]
+set_property -dict {PACKAGE_PIN K13 IOSTANDARD LVCMOS33} [get_ports {seg[3]}]
+set_property -dict {PACKAGE_PIN P15 IOSTANDARD LVCMOS33} [get_ports {seg[4]}]
+set_property -dict {PACKAGE_PIN T11 IOSTANDARD LVCMOS33} [get_ports {seg[5]}]
+set_property -dict {PACKAGE_PIN L18 IOSTANDARD LVCMOS33} [get_ports {seg[6]}]
+set_property -dict {PACKAGE_PIN H15 IOSTANDARD LVCMOS33} [get_ports dp]
+
+set_property -dict {PACKAGE_PIN J17 IOSTANDARD LVCMOS33} [get_ports {an[0]}]
+set_property -dict {PACKAGE_PIN J18 IOSTANDARD LVCMOS33} [get_ports {an[1]}]
+set_property -dict {PACKAGE_PIN T9  IOSTANDARD LVCMOS33} [get_ports {an[2]}]
+set_property -dict {PACKAGE_PIN J14 IOSTANDARD LVCMOS33} [get_ports {an[3]}]
+## The A7 has 8 digits. Unused anodes left floating are pulled low by default and would
+## light digits 4-7, so widen an to [7:0] in the top level, drive an[7:4] = "1111", and uncomment:
+#set_property -dict {PACKAGE_PIN P14 IOSTANDARD LVCMOS33} [get_ports {an[4]}]
+#set_property -dict {PACKAGE_PIN T14 IOSTANDARD LVCMOS33} [get_ports {an[5]}]
+#set_property -dict {PACKAGE_PIN K2  IOSTANDARD LVCMOS33} [get_ports {an[6]}]
+#set_property -dict {PACKAGE_PIN U13 IOSTANDARD LVCMOS33} [get_ports {an[7]}]
+
+## LEDs
+set_property -dict {PACKAGE_PIN H17 IOSTANDARD LVCMOS33} [get_ports {led[0]}]
+set_property -dict {PACKAGE_PIN K15 IOSTANDARD LVCMOS33} [get_ports {led[1]}]
+set_property -dict {PACKAGE_PIN J13 IOSTANDARD LVCMOS33} [get_ports {led[2]}]
+set_property -dict {PACKAGE_PIN N14 IOSTANDARD LVCMOS33} [get_ports {led[3]}]
+set_property -dict {PACKAGE_PIN R18 IOSTANDARD LVCMOS33} [get_ports {led[4]}]
+set_property -dict {PACKAGE_PIN V17 IOSTANDARD LVCMOS33} [get_ports {led[5]}]
+set_property -dict {PACKAGE_PIN U17 IOSTANDARD LVCMOS33} [get_ports {led[6]}]
+set_property -dict {PACKAGE_PIN U16 IOSTANDARD LVCMOS33} [get_ports {led[7]}]
+
+## Switches
+set_property -dict {PACKAGE_PIN J15 IOSTANDARD LVCMOS33} [get_ports {sw[0]}]
+set_property -dict {PACKAGE_PIN L16 IOSTANDARD LVCMOS33} [get_ports {sw[1]}]
+set_property -dict {PACKAGE_PIN M13 IOSTANDARD LVCMOS33} [get_ports {sw[2]}]
+set_property -dict {PACKAGE_PIN R15 IOSTANDARD LVCMOS33} [get_ports {sw[3]}]
+set_property -dict {PACKAGE_PIN R17 IOSTANDARD LVCMOS33} [get_ports {sw[4]}]
+set_property -dict {PACKAGE_PIN T18 IOSTANDARD LVCMOS33} [get_ports {sw[5]}]
+set_property -dict {PACKAGE_PIN U18 IOSTANDARD LVCMOS33} [get_ports {sw[6]}]
+set_property -dict {PACKAGE_PIN R13 IOSTANDARD LVCMOS33} [get_ports {sw[7]}]
+
+## Buttons - reset was BTND on the Nexys 3 (active high); BTND on the A7 is also active high
+set_property -dict {PACKAGE_PIN P18 IOSTANDARD LVCMOS33} [get_ports reset]
+
+## VGA connector
+## The Nexys 3 has 3-3-2 bit RGB, the A7 has 4-4-4. The existing bits go to the MSBs,
+## so full-scale colours stay the same; the A7 LSBs (A3, C6, B7, C7) are left unused.
+set_property -dict {PACKAGE_PIN B4 IOSTANDARD LVCMOS33} [get_ports {vgar[0]}]
+set_property -dict {PACKAGE_PIN C5 IOSTANDARD LVCMOS33} [get_ports {vgar[1]}]
+set_property -dict {PACKAGE_PIN A4 IOSTANDARD LVCMOS33} [get_ports {vgar[2]}]
+set_property -dict {PACKAGE_PIN A5 IOSTANDARD LVCMOS33} [get_ports {vgag[0]}]
+set_property -dict {PACKAGE_PIN B6 IOSTANDARD LVCMOS33} [get_ports {vgag[1]}]
+set_property -dict {PACKAGE_PIN A6 IOSTANDARD LVCMOS33} [get_ports {vgag[2]}]
+set_property -dict {PACKAGE_PIN D7 IOSTANDARD LVCMOS33} [get_ports {vgab[1]}]
+set_property -dict {PACKAGE_PIN D8 IOSTANDARD LVCMOS33} [get_ports {vgab[2]}]
+
+set_property -dict {PACKAGE_PIN B11 IOSTANDARD LVCMOS33} [get_ports vgah]
+set_property -dict {PACKAGE_PIN B12 IOSTANDARD LVCMOS33} [get_ports vgav]
+
+## Pmod JA - SD card Pmod (same JA1..JA4 positions as on the Nexys 3)
+set_property -dict {PACKAGE_PIN C17 IOSTANDARD LVCMOS33} [get_ports sdcard_cs]
+set_property -dict {PACKAGE_PIN D18 IOSTANDARD LVCMOS33} [get_ports sdcard_mosi]
+set_property -dict {PACKAGE_PIN E18 IOSTANDARD LVCMOS33} [get_ports sdcard_miso]
+set_property -dict {PACKAGE_PIN G17 IOSTANDARD LVCMOS33} [get_ports sdcard_sclk]
+## Alternative: the A7's on-board microSD slot (SPI mode). If used, comment out the four lines
+## above, and add an output SD_RESET driven '0' to the top level (it powers the card):
+#set_property -dict {PACKAGE_PIN D2 IOSTANDARD LVCMOS33} [get_ports sdcard_cs]
+#set_property -dict {PACKAGE_PIN C1 IOSTANDARD LVCMOS33} [get_ports sdcard_mosi]
+#set_property -dict {PACKAGE_PIN C2 IOSTANDARD LVCMOS33} [get_ports sdcard_miso]
+#set_property -dict {PACKAGE_PIN B1 IOSTANDARD LVCMOS33} [get_ports sdcard_sclk]
+#set_property -dict {PACKAGE_PIN E2 IOSTANDARD LVCMOS33} [get_ports SD_RESET]
+
+## Pmod JC
+set_property -dict {PACKAGE_PIN K1 IOSTANDARD LVCMOS33} [get_ports {jc[0]}]
+set_property -dict {PACKAGE_PIN F6 IOSTANDARD LVCMOS33} [get_ports {jc[1]}]
+set_property -dict {PACKAGE_PIN J2 IOSTANDARD LVCMOS33} [get_ports {jc[2]}]
+set_property -dict {PACKAGE_PIN G6 IOSTANDARD LVCMOS33} [get_ports {jc[3]}]
+set_property -dict {PACKAGE_PIN E7 IOSTANDARD LVCMOS33} [get_ports {jc[4]}]
+set_property -dict {PACKAGE_PIN J3 IOSTANDARD LVCMOS33} [get_ports {jc[5]}]
+set_property -dict {PACKAGE_PIN J4 IOSTANDARD LVCMOS33} [get_ports {jc[6]}]
+set_property -dict {PACKAGE_PIN E6 IOSTANDARD LVCMOS33} [get_ports {jc[7]}]
+
+## Pmod JD - xu SPI (same JD1..JD4 positions as on the Nexys 3)
+set_property -dict {PACKAGE_PIN H4 IOSTANDARD LVCMOS33} [get_ports xu_cs]
+set_property -dict {PACKAGE_PIN H1 IOSTANDARD LVCMOS33} [get_ports xu_mosi]
+set_property -dict {PACKAGE_PIN G1 IOSTANDARD LVCMOS33} [get_ports xu_miso]
+set_property -dict {PACKAGE_PIN G3 IOSTANDARD LVCMOS33} [get_ports xu_sclk]
+
+## Configuration
+set_property CFGBVS VCCO [current_design]
+set_property CONFIG_VOLTAGE 3.3 [current_design]
+set_property BITSTREAM.GENERAL.COMPRESS TRUE [current_design]
+set_property BITSTREAM.CONFIG.CONFIGRATE 33 [current_design]
+set_property CONFIG_MODE SPIx4 [current_design]
+

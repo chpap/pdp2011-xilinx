@@ -1,0 +1,38 @@
+10 PRINT "waiting for master"
+20 I$=""
+30 CIN("retrieve",I$,,,60)
+40 N$=SEG$(I$,2,17)
+50 IF POS(I$,"K",1)=1 GO TO 110
+60 IF POS(I$,"R",1)=1 GO TO 140
+70 IF POS(I$,"W",1)=1 GO TO 270
+80 IF POS(I$,"C",1)=1 THEN CHAIN N$
+90 PRINT "command? ";I$
+100 GO TO 10
+110 PRINT "command: kill ";N$
+120 KILL N$
+130 GO TO 10
+140 PRINT "command: read ";N$
+150 OPEN N$ FOR INPUT AS FILE #1
+160 L%=0
+170 IF END #1 THEN 230
+180 LINPUT #1,L$
+190 L%=L%+1
+200 COUT("wait",L$,LEN(L$))
+210 COUT("wait",CHR$(10),1)
+220 GO TO 170
+230 CLOSE #1
+240 PRINT N$,L%,"lines read"
+250 COUT("wait",CHR$(13)+CHR$(10)+"Z",3)
+260 GO TO 10
+270 PRINT "command: write ";N$
+280 OPEN N$ FOR OUTPUT AS FILE #1
+290 L%=0
+300 CIN("retrieve",I$,,,60)
+310 PRINT I$
+320 IF POS(I$,"ZZZ",1)=1 GO TO 360
+330 PRINT #1,I$
+340 L%=L%+1
+350 GO TO 300
+360 CLOSE #1
+370 PRINT N$,L%,"lines written"
+380 GO TO 10

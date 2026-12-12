@@ -1,0 +1,45 @@
+# Nexys 4 DDR / Nexys A7-100T, open toolchain build
+
+Minimal PDP2011 system:
+
+* CPU (default PDP-11/20, `MODEL=` to change), no FPU
+* 256KB main memory in block RAM (`RAMBITS=` sets 2**n words); the A7 has DDR2, not the Nexys 3/4 PSRAM, so no external RAM is used
+* KL11 console wired to the built-in VT100 terminal (`vt10x`; VT52 mode is available through the VT100's own ANSI/VT52 switch) on VGA, keyboard on the USB-HID (PS/2) port
+* KW11-L line clock
+* M9312 ODT boot ROM (`BOOTROM=1` for the pdp2011 disk boot ROM, which has nothing to boot here)
+* no disks, no ethernet, no CSDR
+
+Board controls: CPU RESET button resets, `sw0` on routes the console to the USB-UART at 38400 8N1 instead of the VT, `sw1` underline cursor, `sw2` blinking cursor. `led15` = CPU running, `led14` = wait, `led13` = reset.
+
+## Build
+
+Tools: GHDL (4.x, synthesis enabled), yosys, nextpnr-xilinx, prjxray (fasm2frames), xc7frames2bit, prjxray-db.
+The easiest way to get all of them is the openXC7 docker image plus GHDL:
+
+    docker build -t pdp2011-oss n4/docker
+    cd n4
+    make -f Makefile.oss DOCKER=1   # first run also builds chipdb/xc7a100tcsg324-1.bin (a few minutes, ~150MB)
+    make -f Makefile.oss prog       # openFPGALoader -b nexys_a7_100 build/n4.bit (SRAM, not flash)
+
+Renaming `Makefile.oss` to `Makefile` lets you drop the `-f`. With the tools installed natively, leave out `DOCKER=1` and point `NEXTPNR_XILINX_DIR`, `PRJXRAY_DB_DIR` and the tool variables at your install.
+
+Flow: `ghdl --synth --out=verilog` -> `yosys synth_xilinx -flatten -abc9` -> `bram_clkinv.py` -> `nextpnr-xilinx` -> `fasm2frames` -> `xc7frames2bit`.
+The GHDL step goes through Verilog rather than the yosys ghdl plugin, so any yosys build works.
+
+## Changes needed in the shared sources for GHDL synthesis
+
+All are behaviour-neutral for Vivado/Quartus builds (see `ghdl-fixes.patch`):
+
+* `cpu.vhd`: `psw`/`r7` no longer initialised from the `init_psw`/`init_r7` ports (they are loaded on reset anyway); the base ALU process defaults its `result` variables, and the `tstset`/`wrtlck` case uses `others` instead of a separate `others => null` (both were latches).
+* `cpuregs.vhd`: `regs(conv_integer(0))` -> `regs(0)` (GHDL evaluated the literal wrongly).
+* `unibus.vhd`: `have_oddabort` signal range matches the MMU port (0 to 255).
+* `vt.vhd`, `pdp2011.vhd`, `xu.vhd`: baud-rate port ranges 1200..230400 -> 300..230400, to match the KL11 port (GHDL requires equal integer port subtypes).
+* `xu28m.vhd`: missing `when others` in a std_logic case.
+
+## Notes
+
+* Utilisation: about 5.3k LUTs, 1.6k FFs, 67 RAMB36 + 4 RAMB18 (49% of the block RAM, almost all of it main memory).
+* PDP2011 clocks its block rams on `not cpuclk`. yosys builds that inverter as a LUT, so the RAM clocks arrive late through general routing, and nextpnr-xilinx does not check hold time; the first hardware build showed garbage on the VT screen. `bram_clkinv.py` rewrites the yosys netlist to use the RAMB18/36 built-in clock inversion instead (what Vivado does).
+* nextpnr-xilinx cannot route cascaded RAMB36s, so `ram.vhd` builds memory from 4K x 8 banks.
+* Clocks are made with fabric dividers (100 -> 50 -> 12.5MHz), no MMCM. nextpnr reports ~50MHz max for the CPU clock.
+* `top.vhd.n3b-draft` and `n4.xdc.n3b-draft` are the previous Nexys 3 based draft, kept for reference.

@@ -1,0 +1,5 @@
+10 DISPLAY_CLEAR
+20 HTEXT(,20,20,"Normal width")
+30 HTEXT(,22,12,"Double width")
+40 WIDE_LINE("wide",22)
+50 MOVE_CURSOR(20,1)

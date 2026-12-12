@@ -1,0 +1,95 @@
+#
+# Olimex iCE40HX8K-EVB build with the open toolchain:
+#   GHDL (VHDL -> Verilog netlist) -> yosys synth_ice40 -> nextpnr-ice40 -> icepack
+#
+# Usage (from this directory; add -f Makefile.oss, or rename this file to Makefile):
+#   make                     build build/hx8k.bin
+#   make VT=1                add the built-in vt100 on vga + ps/2 (does NOT fit: 37 of 32 block rams)
+#   make MODEL=34            other cpu model
+#   make prog                write the bitstream to the board's spi flash (iceprog)
+#   make timing              icetime report
+#   make sim                 GHDL simulation: boots to the ODT prompt, deposits a test program,
+#                            runs it and checks a byte write (needs GHDL with an mcode/llvm backend)
+#   make clean
+#
+# Tool names can be overridden, e.g. YOSYS=yowasp-yosys NEXTPNR=yowasp-nextpnr-ice40
+# (the python 'yowasp' packages are an easy way to get yosys and nextpnr-ice40).
+#
+
+TOP        := hx8k
+DEVICE     := hx8k
+PACKAGE    := ct256
+PCF        := hx8k.pcf
+
+# PDP2011 configuration (generics of hx8k/top.vhd)
+MODEL      ?= 20
+BOOTROM    ?= 3
+VT         ?= 0
+
+SRCDIR     := ..
+BUILD      := build
+
+GHDL       ?= ghdl
+YOSYS      ?= yosys
+NEXTPNR    ?= nextpnr-ice40
+ICEPACK    ?= icepack
+ICETIME    ?= icetime
+ICEPROG    ?= iceprog
+
+# clock targets for nextpnr are set_frequency lines in the pcf
+NEXTPNR_FLAGS ?= --seed 1
+
+GHDLFLAGS  := --std=08 -fsynopsys --workdir=$(BUILD)
+GENERICS   := -gmodelcode=$(MODEL) -gbootrom=$(BOOTROM) -ghave_vt=$(VT)
+
+# See ../n4/Makefile.oss: all root sources are analysed, since the peripherals are
+# enabled by integer ports, not generics. ibv11_e1.vhd is the Altera-only variant.
+# Board-local replacements: vgafont.vhd (same font, byte-wide rom: 5 block rams instead of 14).
+PKG        := $(SRCDIR)/pdp2011.vhd
+BOARDSRCS  := vgafont.vhd top.vhd
+REPLACED   := $(addprefix $(SRCDIR)/,$(filter-out top.vhd,$(BOARDSRCS)))
+LIBSRCS    := $(filter-out $(PKG) $(SRCDIR)/ibv11_e1.vhd $(REPLACED),$(wildcard $(SRCDIR)/*.vhd))
+SRCS       := $(PKG) $(LIBSRCS) $(BOARDSRCS)
+
+.PHONY: all prog timing sim clean
+.DELETE_ON_ERROR:
+
+all: $(BUILD)/$(TOP).bin
+
+$(BUILD):
+	mkdir -p $(BUILD)
+
+# 1. analyse; 2. elaborate + synthesise to a verilog netlist
+$(BUILD)/$(TOP)-ghdl.v: $(SRCS) $(firstword $(MAKEFILE_LIST)) | $(BUILD)
+	rm -f $(BUILD)/work-obj08.cf
+	for f in $(SRCS); do $(GHDL) -a $(GHDLFLAGS) $$f || exit 1; done > $(BUILD)/ghdl-analyse.log 2>&1 || (cat $(BUILD)/ghdl-analyse.log; exit 1)
+	$(GHDL) --synth $(GHDLFLAGS) $(GENERICS) --out=verilog $(TOP) > $@ 2> $(BUILD)/ghdl.log || (grep -v warning $(BUILD)/ghdl.log; exit 1)
+
+# 3. map to ice40 cells
+$(BUILD)/$(TOP).json: $(BUILD)/$(TOP)-ghdl.v
+	$(YOSYS) -q -l $(BUILD)/yosys.log -p "read_verilog $<; synth_ice40 -abc9 -top $(TOP); stat; write_json $@"
+
+# 4. place and route
+$(BUILD)/$(TOP).asc: $(BUILD)/$(TOP).json $(PCF)
+	$(NEXTPNR) --$(DEVICE) --package $(PACKAGE) --pcf $(PCF) --json $< --asc $@ --log $(BUILD)/nextpnr.log --report $(BUILD)/report.json $(NEXTPNR_FLAGS)
+
+# 5. bitstream
+$(BUILD)/$(TOP).bin: $(BUILD)/$(TOP).asc
+	$(ICEPACK) $< $@
+
+timing: $(BUILD)/$(TOP).asc
+	$(ICETIME) -d $(DEVICE) -P $(PACKAGE) -p $(PCF) -mtr $(BUILD)/icetime.rpt $<
+
+SIMINPUT ?= L 2000|D 123|L 1000|D 112737|D 252|D 2001|D 137|D 165020|L 1000|S|L 2000|E /
+SIMSRCS  := $(PKG) $(filter-out $(SRCDIR)/kl11.vhd,$(LIBSRCS)) sim/kl11-sim.vhd $(BOARDSRCS) sim/tb.vhd
+sim: | $(BUILD)
+	mkdir -p $(BUILD)/sim
+	for f in $(SIMSRCS); do $(GHDL) -a --std=08 -fsynopsys --workdir=$(BUILD)/sim $$f || exit 1; done > $(BUILD)/sim/analyse.log 2>&1 || (cat $(BUILD)/sim/analyse.log; exit 1)
+	$(GHDL) -e --std=08 -fsynopsys --workdir=$(BUILD)/sim tb
+	$(GHDL) -r --std=08 -fsynopsys --workdir=$(BUILD)/sim tb '-gtb_input=$(SIMINPUT)' --stop-time=20ms --ieee-asserts=disable
+
+prog: $(BUILD)/$(TOP).bin
+	$(ICEPROG) $<
+
+clean:
+	rm -rf $(BUILD)

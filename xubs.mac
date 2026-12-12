@@ -1,0 +1,2526 @@
+         .title xubs - xu backend, slow - xu enc28 backend code
+
+;--
+;-- Copyright (c) 2008-2025 Sytse van Slooten
+;--
+;-- Permission is hereby granted to any person obtaining a copy of these VHDL source files and
+;-- other language source files and associated documentation files ("the materials") to use
+;-- these materials solely for personal, non-commercial purposes.
+;-- You are also granted permission to make changes to the materials, on the condition that this
+;-- copyright notice is retained unchanged.
+;--
+;-- The materials are distributed in the hope that they will be useful, but WITHOUT ANY WARRANTY;
+;-- without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+;--
+;
+;
+;
+lc       =.
+         jmp xubsst
+;
+; -------------------------------------------------------------------
+;
+; core layout
+;
+; -------------------------------------------------------------------
+;
+; this source is translated into xubs.vhd - a blockram component that has an extra
+; trick in it: only the bytes 0-1000 are writable. writes to higher addresses are
+; silently ignored. Thus, code in the 1000 and up region can not be self modifying,
+; and all variable data must be below address 1000.
+;
+; low (writable) data layout
+;
+; +-------------------------+ 0
+; | vector area             |
+; +-------------------------+ 104
+; | variables               |
+; +-------------------------+ 400
+; | buffer                  |
+; +-------------------------+ <=700
+; | stack                   |
+; +-------------------------+ 1000
+;
+; -------------------------------------------------------------------
+;
+; reserve space for vectors
+;
+; the cpu that runs this is 11/20 - no mmu, no pirq, no fpu, and the highest vector on the bus
+; is for the kw11l line clock that is used for the watchdog timer @100/@102.
+;
+         .=lc+104
+;
+; -------------------------------------------------------------------
+;
+; variables
+;
+; -------------------------------------------------------------------
+;
+dlaa:                                  ; our actual current mac address, in wire order. set at init from the xu28m component
+         .byte 10
+         .byte 0
+         .byte 53
+         .byte 40
+         .byte 21
+         .byte 1
+;
+dbia:                                  ; our burnt in mac address, in wire order. set at init from the xu28m component, values are for illustration
+         .byte 10
+         .byte 0
+         .byte 53
+         .byte 40
+         .byte 21
+         .byte 1
+;
+         .even
+running: .word 0                       ; if nonzero, then recv/xmit is active
+fdx:     .word 0                       ; if nonzero, then either we need to force full duplex, or the hardware default is set to full duplex. Either way, if this is set, we're doing full duplex; if it's clear, we're doing half
+hdx:     .word 0                       ; if nonzero, then we've been told to force half duplex
+npp:     .word 0                       ; the next packet pointer in the enc28j60
+flen:    .word 0                       ; frame length in the enc28j60 received frame status header
+p0cmd:   .word 0                       ; masked off value of the pcsr0
+;
+dogtick: .word 0                       ; watchdog timer value
+;
+modebits:.word 0                       ; fc14/15 format mode bits word
+;
+workw:   .word 0                       ; temp used for debug output
+;
+tdrbh:   .word 0
+tdrbl:   .word 0
+telen:   .word 0
+trlen:   .word 0
+tdrmxh:  .word 0
+tdrmxl:  .word 0
+
+rdrbh:   .word 0
+rdrbl:   .word 0
+relen:   .word 0
+rrlen:   .word 0
+rdrmxh:  .word 0
+rdrmxl:  .word 0
+;
+xplrun:  .word 0                       ; xmitpl status, between start and end
+;
+rcurrh:  .word 0
+rcurrl:  .word 0
+;
+rnexth:  .word 0
+rnextl:  .word 0
+;
+xcurrh:  .word 0                       ; xmit current address, h
+xcurrl:  .word 0                       ; xmit current address, l
+;
+xnexth:  .word 0                       ; xmit next address, h
+xnextl:  .word 0                       ; xmit next address, l
+;
+xolddh:  .word 0                       ; xmit old address, h
+xolddl:  .word 0                       ; xmit old address, l
+;
+xmitlen: .word 0                       ; current frame length
+;
+xmitmch: .word 0                       ; xmit frame should have match bit set in enp buffer
+;
+mlen:    .word 0                       ; received message length placed in buffer
+;
+mltlen:  .word 0                       ; the length of the multicast address list
+;
+drdc:    .word 0                       ; disable recv data chaining
+;
+xdre:    .word 0,0,0,0,0,0,0,0         ; work area, transmit descriptor (curr+next)
+;
+rdre:    .word 0,0,0,0,0,0,0,0         ; work area, receive descriptor (curr+next)
+;
+recvdw:  .word 0                       ; flag receive did work
+xmitdw:  .word 0                       ; flag transmit did work
+;
+pcbbl:   .word 0
+pcbbh:   .word 0
+pcbb:    .word 0,0,0,0
+;
+udbblen: .word 0                       ; length of udbb
+udbb     =buf                          ; work space for host commands that use the udbb - not persistent, mapped to buf
+;
+; -------------------------------------------------------------------
+;
+; transmit/receive work buffer
+;
+; -------------------------------------------------------------------
+;
+         .=lc+400
+buf:     .blkw 100
+;
+; -------------------------------------------------------------------
+;
+; defines
+;
+; -------------------------------------------------------------------
+;
+ht       = 11
+lf       = 12
+cr       = 15
+psw      = 177776
+;
+; enc28j60 names
+;                  ; bank 0
+erdptl   = 0
+erdpth   = 1
+ewrptl   = 2
+ewrpth   = 3
+etxstl   = 4
+etxsth   = 5
+etxndl   = 6
+etxndh   = 7
+erxstl   = 10
+erxsth   = 11
+erxndl   = 12
+erxndh   = 13
+erxrl    = 14      ; erxrdptl
+erxrh    = 15
+erxwl    = 16      ; erxwrptl
+erxwh    = 17
+;
+eie      = 33
+eir      = 34
+estat    = 35
+econ2    = 36
+econ1    = 37
+                   ; bank 1
+erxfcon  = 30
+epktcnt  = 31
+                   ; bank 2
+macon1   = 0
+macon2   = 1
+macon3   = 2
+macon4   = 3
+mabbipg  = 4
+maipgl   = 6
+maipgh   = 7
+maclc1   = 10      ; maclcon1
+maclc2   = 11      ; maclcon2
+micmd    = 22      ; micmd
+mira     = 24      ; miregadr
+miwrl    = 26
+miwrh    = 27
+mirdl    = 30
+mirdh    = 31
+                   ; bank 3
+maadr5   = 0
+maadr6   = 1
+maadr3   = 2
+maadr4   = 3
+maadr1   = 4
+maadr2   = 5
+mistat   = 12
+erevid   = 22
+;
+; deuna/delua device addresses on the local bus
+;
+pcsr0    = 174510
+pcsr1    = 174512
+pcsr2    = 174514
+pcsr3    = 174516
+;
+; busmaster addresses
+;
+xmsysl   = 177100  ; xubm host system address, bits 15:0
+xmsysh   = 177102  ; xubm host system address, bits 17:16
+xmlocl   = 177104  ; xubm local bus address
+xmlen    = 177106  ; xubm length of transfer in bytes, low bit ignored - writing starts trx
+xmdir    = 177107  ; xubm transfer direction 0 - to local, 1 - to host system
+;
+xgnrcr   = 177000  ; xubg non-busmaster read control register
+xgnrcm   = 177002  ; xubg non-busmaster read control register, mac
+xgnwcr   = 177004  ; xubg non-busmaster write control register or buffer memory
+xgnrbm   = 177006  ; xubg non-busmaster read buffer memory
+;
+xgnbuf   = 177000  ; xubg non-busmaster result word
+xgnrbf   = 177002  ; xubg non-busmaster result word, byte swapped
+;
+xgbxfb   = 177010  ; xubg busmaster transmit from buffer address
+xgbxfl   = 177012  ; xubg busmaster transmit length
+xgbrtb   = 177014  ; xubg busmaster receive to buffer address
+xgbrtl   = 177016
+;
+; config memory addresses
+;
+xu28mb   = 177200  ; bia
+xu28mm   = 177206  ; mode word
+;
+; tunables
+;
+xmchunk  = 100     ; max size of a transmit busmaster trx
+rxchunk  = 100     ; max size of a receive busmaster trx
+;
+; general purpose register definitions
+;
+r0       = %0
+r1       = %1
+r2       = %2
+r3       = %3
+r4       = %4
+r5       = %5
+r6       = %6
+r7       = %7
+sp       = %6
+pc       = %7
+;
+; -------------------------------------------------------------------
+;
+; macros
+;
+; -------------------------------------------------------------------
+;
+         .macro xasciz w
+         jsr    pc,xasciz
+         .asciz /w/
+         .even
+         .endm
+;
+         .macro xascil w
+         jsr    pc,xasciz
+         .ascii /w/
+         .asciz <15><12>
+         .even
+         .endm
+;
+         .macro xascnl
+         jsr    pc,xasciz
+         .asciz <15><12>
+         .even
+         .endm
+;
+         .macro xbhx w,l
+         jsr    pc,xbhx
+         .word  w
+         .word  l
+         .endm
+;
+         .macro xwhx w,l
+         jsr    pc,xwhx
+         .word  w
+         .word  l
+         .endm
+;
+         .macro e28src                 ; xubg : command to reset the enc28j60 chip
+         mov    #177777,@#xgnwcr       ; type 4 trx -- write 16 bits. this actually makes for two reset commands in one go
+         .endm
+;
+         .macro e28bfc a,f             ; xubg : bit field clear command to the enc28j60
+         mov    #f+<a*400>+120000,@#xgnwcr       ; type 4 trx -- write 16 bits, set the mask for bfc (120000), add in the address and field
+         .endm
+;
+         .macro e28bfs a,f             ; xubg : bit field set command to the enc28j60
+         mov    #f+<a*400>+100000,@#xgnwcr       ; type 4 trx -- write 16 bits, set the mask for bfs (100000), add in the address and field
+         .endm
+;
+         .macro e28rcr a               ; xubg : read control register command to the enc28j60
+         mov    #a,@#xgnrcr            ; type 0 trx -- write 8 bits, read 8 bits
+         .endm
+;
+         .macro e28rcm a               ; xubg : read mac control register command to the enc28j60
+         mov    #a,@#xgnrcm            ; type 2 trx -- write 8 bits, skip 8 bits, read 8 bits
+         .endm
+;
+         .macro e28wcr a,v             ; xubg : write control register command to the enc28j60
+         mov    #v+<a*400>+40000,@#xgnwcr        ; type 4 trx -- write 16 bits
+         .endm
+;
+         .macro e28b0
+         e28bfc 37,3                   ; clear bits 0 and 1 in econ1 to set bank 0
+         .endm
+         .macro e28b1
+         e28bfc 37,3                   ; clear bits 0 and 1 in econ1 to set bank 0
+         e28bfs 37,1                   ; then set bit 0 to select bank 1
+         .endm
+         .macro e28b2
+         e28bfc 37,3                   ; clear bits 0 and 1 in econ1 to set bank 0
+         e28bfs 37,2                   ; then set bit 1 to select bank 2
+         .endm
+         .macro e28b3
+         e28bfs 37,3                   ; set bits 0 and 1 in econ1 to set bank 3
+         .endm
+;
+         .macro e28prb
+         jsr    pc,xubgpb              ; print the result, one byte
+         .endm
+;
+         .macro e28prw
+         jsr    pc,xubgpw              ; print the result, two bytes in regular order
+         .endm
+;
+         .macro e28prx
+         jsr    pc,xubgpx              ; print the result, two bytes in reverse order
+         .endm
+;
+         .macro e28rbm                 ; xubg : read buffer memory command to the enc28j60
+         mov    #72,@#xgnrbm           ; type 6 trx -- write 8 bits, read 16 bits
+         .endm
+;
+         .macro e28wbm v               ; xubg : write buffer memory command to the enc28j60
+         mov    #75000+v,@#xgnwcr      ; type 4 trx -- write 16 bits, set the mask for wbm (75000), add in the value
+         .endm
+;
+; -------------------------------------------------------------------
+;
+; start of code
+;
+; -------------------------------------------------------------------
+;
+         .=lc+1000
+xubsst:
+         mov    #340,@#psw             ; set psw prio to 7 - block interrupts
+         mov    #1000,sp               ; setup stack
+         clr    dogtick                ; clear watchdog count
+         mov    #dog,@#100             ; setup vector for watchdog
+         mov    #340,@#102             ; psw for watchdog vector
+         mov    #100,@#177546          ; enable clock interrupt FIXME, enable this
+;
+; init ourselves
+;
+         jsr    pc,init                ; setup variable values
+         jsr    pc,waitabit            ; delay loop
+         xascil <Hello, world: xu-cpu [xubs] deuna microcode for enc28j60>
+1$:
+         jsr    pc,initenc             ; contact the enc28j60 and reset it
+;
+         clr    @#psw                  ; clear psw - this enables the watchdog interrupts
+;
+         mov    #4000,@#pcsr0          ; pcsr0 - dni
+         mov    #2,@#pcsr1             ; pcsr1 - state=ready
+         br     10$
+;
+; main service loop - receive packets if we're running
+;
+10$:
+         clr    dogtick                ; need to do this every 10 seconds, or watchdog will cause reboot
+         tst    running                ; in running state?
+         beq    20$                    ; no - jump
+         jsr    pc,pktin               ; process input packets
+         tst    recvdw                 ; did we do any work receiving?
+         beq    20$                    ; no - jump
+         bis    #20000,@#pcsr0         ; set rxi
+         br     10$                    ; see if there is another frame - FIXME, check if there is an owned buffer first?
+20$:
+;
+; check if the chip is ok - reading the estat register
+;
+         e28rcr estat
+;         xasciz <estat : >
+;         e28prb
+;         xascil
+         bitb   @#xgnbuf,#1            ; in fact checking only if clkrdy is set FIXME
+         bne    30$
+         xascil <estat value? resetting chip>
+;         clr    @#pcsr1                ; pcsr1 - state=reset  FIXME, this kills the software on bsd
+         jsr    pc,initenc
+         jsr    pc,waitabit
+         br     10$
+;
+; check for command from host
+;
+30$:
+         jsr    pc,pcsrsrv             ; check pcsr register for command from host
+         mov    @#pcsr1,r0             ; get status from register
+         bic    #177760,r0             ;
+         tst    r0                     ; 0 - reset, which is not ok - it is only supposed to be a transitory state while self tests run
+         bne    32$
+         mov    #2,@#pcsr1             ; set state to ready, clear error bits if any
+         jmp    10$                    ; yes - jump
+32$:
+         cmp    #2,r0                  ; 2 - ready ie ok, but not running as in not yet had start command
+         bne    33$
+         jmp    10$                    ; yes - jump
+33$:
+         cmp    #3,r0                  ; 3 - running
+         bne    34$
+         jmp    10$                    ; yes - jump
+34$:
+         xasciz <pcsr1 value wrong : >
+         xwhx   pcsr0,10
+         xascil
+         jmp    10$                    ; FIXME, come up with something slightly more sensible
+;
+; pcsrsrv - service commands issued through the pcsr registers
+;
+pcsrsrv:
+         mov    @#pcsr0,r1             ; #20 bit flags if a new command is in the register
+;
+; check if the reset bit is set in pcsr0
+;
+         bit    #40,r1                 ; rset bit set?
+         beq    psv100                 ; no
+         clrb   @#pcsr0                ; reset rset bit - only a byte write to the low byte does this :-)
+         xascil <reset by pcsr0:rset bit>
+         jmp    xubsst                 ; not a reboot, but fairly close
+;
+; check if the #20 bit is set - this is a bit in an unused bit field of the original deuna, that xu uses to detect that pcsr0 was written into
+;
+psv100:
+         bit    #20,r1                 ; cmd written bit set?
+         bne    psv110                 ; yes
+         jmp    psv900                 ; no
+psv110:
+         clrb   @#pcsr0                ; reset flag bit - only a byte write to the low byte does this :-)
+         bic    #177760,r1             ; mask off p0cmd bit field from pcsr0
+         mov    r1,p0cmd               ; store it
+         asl    r1
+         add    #ptab,r1               ; add code to base of jump table
+         mov    (r1),r1
+         jsr    pc,(r1)                ; call the service routine
+psv900:
+         rts pc                        ; done
+;
+; nop : the real nop, command code 0
+;
+crnop:
+         xasciz <pcsr0 noop : >
+         xwhx   pcsr0,2
+         xascil
+         ; ? manual says no-op, and dni bit not set
+;         bis    #4000,@#pcsr0
+         rts    pc
+;
+; nop : other command codes
+;
+conop:
+         xasciz <pcsr0 noopx: >
+         xwhx   pcsr0,2
+         xascil
+         bis    #4000,@#pcsr0
+         rts    pc
+
+;
+; cmd 1
+;
+c0001:
+         xasciz <pcsr0 cmd1 get pcbb : >
+         xwhx   pcsr0,10
+         xascil
+         mov    @#pcsr2,pcbbl
+         mov    @#pcsr3,pcbbh
+         bis    #4000,@#pcsr0          ; dni
+         rts    pc
+;
+; cmd 2
+;
+c0010:                                 ; get cmd
+         xasciz <pcsr0 cmd2 get cmd: >
+         xwhx   pcsr0,10
+         xascil
+
+         mov    @#pcsr2,@#xmsysl
+         mov    @#pcsr3,@#xmsysh
+         mov    #pcbb,@#xmlocl
+         mov    #10,@#xmlen
+
+         xasciz <pcbb  cmd2 : >
+         xwhx   pcbb,10
+         xascil
+         movb   pcbb,r0
+         cmpb   #26,r0
+         blt    90$
+         asl    r0
+         add    #fctbl,r0
+         mov    (r0),r0
+         jsr    pc,(r0)
+90$:
+         rts    pc
+;
+; cmd 3 - self-test
+;
+c0011:                                 ; self-test
+         xasciz <pcsr0 cmd3 : >
+         xwhx   pcsr0,10
+         xascil
+         bis    #4000,@#pcsr0          ; dni
+         rts    pc
+;
+; cmd 4 - start
+;
+c0100:                                 ; start
+         xasciz <pcsr0 START : >
+         xwhx   pcsr0,10
+         xascil
+         jsr    pc,initenc             ; reset the chip because why not
+         mov    #3,@#pcsr1             ; set state to running, clear error bits if any
+         tst    running
+         bne    90$                    ; was already running, skip resetting rings to start
+         mov    #1,running             ; set state
+;
+         mov    tdrbh,xcurrh           ; clear xcurr - manual 4-9
+         mov    tdrbl,xcurrl
+;
+         mov    rdrbh,rcurrh           ; clear rcurr - manual 4-9
+         mov    rdrbl,rcurrl
+;
+         bis    #4000,@#pcsr0          ; dni
+90$:
+         rts    pc
+;
+; cmd 5 - boot
+;
+c0101:                                 ; boot
+         xasciz <pcsr0 BOOT : >
+         xwhx   pcsr0,10
+         xascil
+         bis    #4000,@#pcsr0          ; dni
+         rts    pc
+;
+; cmd 8 - polling demand
+;
+c1000:                                 ; pdmd
+;         xasciz <pcsr0 PDMD : >
+;         xwhx   pcsr0,10
+;         xascil
+         jsr    pc,xmitpl              ; poll xmit ring
+         tst    xmitdw
+         beq    10$
+         bis    #10000,@#pcsr0         ; txi --- FIXME, might not even be needed to set txi
+;         jsr pc,waitabit
+10$:
+         bis    #4000,@#pcsr0          ; dni
+         rts    pc
+;
+; cmd 15 : stop
+;
+c1111:                                 ; stop
+         xasciz <pcsr0 STOP : >
+         xwhx   pcsr0,10
+         xascil
+         clr    running                ; set state
+         mov    #2,@#pcsr1             ; set state
+         bis    #4000,@#pcsr0          ; dni
+         rts    pc
+;
+; command branch table
+;
+ptab:
+         .word  crnop                  ; 0
+         .word  c0001                  ; 1
+         .word  c0010                  ; 2
+         .word  c0011                  ; 3
+         .word  c0100                  ; 4
+         .word  c0101                  ; 5
+         .word  conop                  ; 6
+         .word  conop                  ; 7
+         .word  c1000                  ; 10
+         .word  conop                  ; 11
+         .word  conop                  ; 12
+         .word  conop                  ; 13
+         .word  conop                  ; 14
+         .word  conop                  ; 15
+         .word  conop                  ; 16
+         .word  c1111                  ; 17
+;
+; function branch table
+;
+fctbl:   .word  fc0
+         .word  fc1
+         .word  fc2
+         .word  fc3
+         .word  fc4
+         .word  fc5
+         .word  fc6
+         .word  fc7
+         .word  fc10
+         .word  fc11
+         .word  fc12
+         .word  fc13
+         .word  fc14
+         .word  fc15
+         .word  fc16
+         .word  fc17
+         .word  fc20
+         .word  fc21
+         .word  fc22
+         .word  fc23
+         .word  fc24
+         .word  fc25
+         .word  fc26
+         .word  fc27
+;
+; fc0 - no-op
+;
+fc0:
+         xascil <fc0 - noop>
+         bis    #4000,@#pcsr0          ; dni
+         rts    pc
+;
+; fc1
+;
+fc1:
+         xasciz <fc1 - load and start >
+         xbhx   pcbb+2,6
+         xascil
+         bis    #4000,@#pcsr0          ; dni
+         rts    pc
+;
+; fc2
+;
+fc2:
+         xasciz <fc2 - read default physical address >
+         jsr    pc,getpcbb
+         movb   dbia+0,pcbb+2
+         movb   dbia+1,pcbb+3
+         movb   dbia+2,pcbb+4
+         movb   dbia+3,pcbb+5
+         movb   dbia+4,pcbb+6
+         movb   dbia+5,pcbb+7
+         xbhx   pcbb+2,6
+         xascil
+         jsr    pc,putpcbb
+         bis    #4000,@#pcsr0          ; dni
+         rts    pc
+;
+; fc3
+;
+fc3:
+         xascil <fc3 - no op function>
+         bis    #4000,@#pcsr0          ; dni, because done nothing
+         rts    pc
+;
+; fc4
+;
+fc4:
+         xasciz <fc4 - read physical address >
+         jsr    pc,getpcbb
+         movb   dlaa+0,pcbb+2
+         movb   dlaa+1,pcbb+3
+         movb   dlaa+2,pcbb+4
+         movb   dlaa+3,pcbb+5
+         movb   dlaa+4,pcbb+6
+         movb   dlaa+5,pcbb+7
+         xbhx   pcbb+2,6
+         xascil
+         jsr    pc,putpcbb
+         bis    #4000,@#pcsr0          ; dni
+         rts    pc
+;
+; fc5
+;
+fc5:
+         xasciz <fc5 - write physical address >
+         jsr    pc,getpcbb
+         movb   pcbb+2,dlaa+0
+         movb   pcbb+3,dlaa+1
+         movb   pcbb+4,dlaa+2
+         movb   pcbb+5,dlaa+3
+         movb   pcbb+6,dlaa+4
+         movb   pcbb+7,dlaa+5
+         xbhx   dlaa,6
+         xascil
+         jsr    pc,setlaa
+         bis    #4000,@#pcsr0          ; dni
+         rts    pc
+;
+; fc6
+;
+fc6:
+         xascil <fc6 - read multicast address list>                  ; FIXME, not really implemented
+         jsr    pc,getpcbb
+         movb   pcbb+5,r0
+         cmp    #12,r0
+         blt    90$
+;         mov    r0,mltreq
+         tst    r0
+         beq    80$
+;         jsr    pc,putmlt
+80$:
+         bis    #4000,@#pcsr0          ; dni
+         rts    pc
+90$:
+         bis    #44000,@#pcsr0         ; pcei - error in req
+         rts    pc
+;
+; fc7
+;
+fc7:
+         xascil <fc7 - write multicast address list >                ; FIXME, not really implemented, only the mltlen flag is used
+         jsr    pc,getpcbb
+         movb   pcbb+5,r0
+         mov    r0,mltlen
+         tst    r0
+         bne    20$
+         ;                        FIXME, mlt clear
+         xasciz <disable multicast>
+         jsr    pc,setmult
+         br     80$
+20$:
+         cmp    #12,r0
+         blt    90$
+         xascil <enable multicast>
+         jsr    pc,setmult
+80$:
+         bis    #4000,@#pcsr0          ; dni
+         rts    pc
+90$:
+         bis    #44000,@#pcsr0         ; pcei - error in req
+         rts    pc
+;
+; fc10
+;
+fc10:
+         xascil <fc10 - read ring format >
+         jsr    pc,getpcbb
+;
+         mov    tdrbl,udbb
+         mov    tdrbh,udbb+2
+         movb   telen,udbb+3
+         mov    trlen,udbb+4
+         mov    rdrbl,udbb+6
+         mov    rdrbh,udbb+10
+         movb   relen,udbb+11
+         mov    rrlen,udbb+12
+;
+         xwhx   udbb,14
+         xascil
+;
+         mov    #14,udbblen
+         jsr    pc,putudbb
+         bis    #4000,@#pcsr0          ; dni
+         rts    pc
+;
+; fc11
+;
+fc11:
+         xasciz <fc11 - write ring format >
+         jsr    pc,getpcbb
+;
+         mov    #14,udbblen
+         jsr    pc,getudbb
+         xwhx   udbb,14
+         xascil
+;
+         mov    udbb,tdrbl
+         bic    #1,tdrbl
+         mov    udbb+2,tdrbh
+         bic    #177774,tdrbh
+         movb   udbb+3,r0
+         mov    r0,telen
+         mov    udbb+4,trlen
+         mov    udbb+6,rdrbl
+         bic    #1,rdrbl
+         mov    udbb+10,rdrbh
+         bic    #177774,rdrbh
+         movb   udbb+11,r0
+         mov    r0,relen
+         mov    udbb+12,rrlen
+         bis    #4000,@#pcsr0          ; dni
+;
+         mov    tdrbh,xcurrh           ; clear xcurr
+         mov    tdrbl,xcurrl
+;
+         mov    rdrbh,rcurrh           ; clear rcurr
+         mov    rdrbl,rcurrl
+;
+; setup pointers to last buffer
+;
+         mov    tdrbh,tdrmxh
+         mov    tdrbl,tdrmxl
+
+         mov    trlen,r0
+         dec    r0
+10$:
+         add    telen,tdrmxl
+         adc    tdrmxh
+         add    telen,tdrmxl
+         adc    tdrmxh
+         dec    r0
+         bne    10$
+
+         mov    rdrbh,rdrmxh
+         mov    rdrbl,rdrmxl
+
+         mov    rrlen,r0
+         dec    r0
+20$:
+         add    relen,rdrmxl
+         adc    rdrmxh
+         add    relen,rdrmxl
+         adc    rdrmxh
+         dec    r0
+         bne    20$
+
+         rts    pc
+;
+; fc12
+;
+fc12:
+         xascil <fc12 - read counters>
+         bis    #4000,@#pcsr0          ; dni
+         rts    pc
+;
+; fc13
+;
+fc13:
+         xascil <fc13 - read and clear counters>
+         bis    #4000,@#pcsr0          ; dni
+         rts    pc
+;
+; fc14
+;
+fc14:
+         xasciz <fc14 - read mode bits >
+         xwhx   modebits,2
+         xascil
+         jsr    pc,getpcbb
+         mov    modebits,pcbb+2
+         jsr    pc,putpcbb
+         bis    #4000,@#pcsr0          ; dni
+         rts    pc
+;
+; fc15
+;
+fc15:
+         xasciz <fc15 - write mode bits >
+         xwhx   modebits,2
+         xasciz ^/ -> /
+         jsr    pc,getpcbb
+         mov    pcbb+2,modebits
+         xwhx   modebits,2
+         xascil
+;
+;         jsr    pc,setmodebits
+;
+         bis    #4000,@#pcsr0          ; dni
+         rts    pc
+;
+; fc16
+;
+fc16:
+         xascil <fc16>
+         rts    pc
+;
+; fc17
+;
+fc17:
+         xascil <fc17>
+         rts    pc
+;
+; fc20
+;
+fc20:
+         xascil <fc20 - dump internal memory>
+         bis    #44000,@#pcsr0         ; pcei - this function is not implemented
+         rts    pc
+;
+; fc21
+;
+fc21:
+         xascil <fc21 - load internal memory>
+         bis    #44000,@#pcsr0         ; pcei - this function is not implemented
+         rts    pc
+;
+; fc22
+;
+fc22:
+         xascil <fc22>
+         rts    pc
+;
+; fc23
+;
+fc23:
+         xascil <fc23>
+         rts    pc
+;
+; fc24
+;
+fc24:
+         xascil <fc24>
+         rts    pc
+;
+; fc25
+;
+fc25:
+         xascil <fc25>
+         rts    pc
+;
+; fc26
+;
+fc26:
+         xascil <fc26>
+         rts    pc
+;
+; fc27
+;
+fc27:
+         xascil <fc27>
+         rts    pc
+;
+; xmitpl : poll xmit ring for entries with own set
+;
+xmitpl:
+         clr    xmitdw
+;         tst    running
+;         bne    xpl010
+;         jmp    xpl990
+xpl010:
+         tst    xcurrl
+         bne    xpl020
+         tst    xcurrh
+         bne    xpl020
+         jmp    xpl990
+xpl020:
+         mov    r0,-(sp)
+
+;         xasciz <xmit poll  : >
+;         xwhx   xcurrh,2
+;         xwhx   xcurrl,2
+;         xascil
+
+         mov    xcurrl,xolddl
+         mov    xcurrh,xolddh
+         clr    xplrun
+;
+xpl200:
+         jsr    pc,getxcnh                        ; get xcurr and next header
+
+         bit    #100000,xdre+4                   ; own bit set?
+         bne    xpl210
+;         xascil <not own, end>
+         jmp    xpl900                           ; not set - end run
+
+xpl210:
+;         xasciz <xmitpl ent : >
+;         xwhx   xcurrh,2
+;         xwhx   xcurrl,2
+;         xascil < >
+
+         tst    xplrun
+         beq    xpl220                           ; not continuation
+;         xascil <cont >
+         br     xpl320
+
+xpl220:
+         bit    #1000,xdre+4                     ; stp bit set?
+         bne    xpl300                           ; yes
+;         xascil <skip >
+         br     xpl340                           ; own, but not stp in the first message - skip/rel
+
+xpl300:
+;         xascil <start >
+         mov    #1,xplrun
+         jsr    pc,xmitst
+;
+; 320 - if we get here, we have either the start bit in this buffer, or it is a chained buffer and we already saw start
+;
+xpl320:
+         bit    #400,xdre+4                      ; enp bit set?
+         beq    xpl330                           ; no
+         clr    xplrun
+;         xascil <end >
+;
+xpl330:
+;         xascil
+         jsr    pc,xmitld
+         bit    #400,xdre+4                      ; enp bit set?
+         beq    xpl340                           ; no
+         jsr    pc,xmitxx
+xpl340:
+         jsr    pc,xmitrb
+;
+;         xasciz <xmitpl rel : >
+;         xwhx   xcurrh,2
+;         xwhx   xcurrl,2
+;         xasciz < >
+;         xwhx   xdre,10
+;         xascil
+;
+; advance to next entry and loop back, if all entries have not been done yet
+;
+xpl700:
+         cmp    xnextl,xolddl
+         bne    xpl710
+         cmp    xnexth,xolddh
+         bne    xpl710
+         mov    xnextl,xcurrl
+         mov    xnexth,xcurrh
+         br     xpl900                    ; looped round, end of run
+xpl710:
+         mov    xnextl,xcurrl
+         mov    xnexth,xcurrh
+         jmp    xpl200
+;
+; exit
+;
+xpl900:
+         mov    (sp)+,r0
+xpl990:
+         rts    pc
+;
+; xmitst: do starting things re transmission, amongst others to the chip
+;
+xmitst:
+;
+; set ewrpt to 0x1900, first free byte after receive buffer
+;
+         e28b0
+         e28wcr ewrptl,0
+         e28wcr ewrpth,31
+;
+; set etxst to 0x1a00
+;
+         e28wcr etxstl,0
+         e28wcr etxsth,31
+;
+         e28wbm 7                      ; write the control byte FIXME
+;
+         clr    xmitlen
+         rts    pc
+;
+;
+; xmitxx: do ending things re transmission, including causing the chip to transmit
+;
+xmitxx:
+         mov    r0,-(sp)
+;
+;
+;
+         tst    xmitmch
+         beq    10$
+         bis    #20000,xdre+4                    ; set MTCH station match bit if our flag indicates
+10$:
+;
+; set etxnp to the end of the frame, ie. 0x1900 + xmitlen FIXME, the arithmetic here relies on that the xmit buffer starts at a low byte address of 0
+;
+         e28b0
+         mov    xmitlen,r0                       ; get xmitlen into r0
+         bic    #177400,r0                       ; keep only low byte
+         bis    #<etxndl*400>+40000,r0           ; set the wcr command and address
+         mov    r0,@#xgnwcr                      ; type 4 trx -- write 16 bits
+         mov    xmitlen,r0                       ; get xmitlen into r0
+         add    #14400,r0                        ; add start of xmit buffer at 0x1900
+         swab   r0                               ; swab high byte into low
+         bic    #177400,r0                       ; keep only low byte
+         bis    #<etxndh*400>+40000,r0           ; set the wcr command and address
+         mov    r0,@#xgnwcr                      ; type 4 trx -- write 16 bits
+;         xasciz <xmitxx - etxst:etxnd : >
+;         e28rcr etxsth
+;         e28prb
+;         e28rcr etxstl
+;         e28prb
+;         xasciz < >
+;         e28rcr etxndh
+;         e28prb
+;         e28rcr etxndl
+;         e28prb
+;         xasciz < xmitlen : >
+;         xwhx   xmitlen,1
+;         xascil
+;
+; cause the chip to start transmitting
+;
+         e28bfs econ1,10
+;
+; wait until econ1:txrts clears
+;
+         mov    #1000,r0
+20$:
+         e28rcr econ1
+;         xasciz <xmitxx econ1 : >
+;         e28prb
+;         xascil
+         bitb   #10,@#xgnbuf
+         beq    80$
+         dec    r0
+         beq    50$
+         jsr    pc,waitajiffy
+         br     20$
+;
+;
+;
+50$:
+         xascil <ERROR : econ1:txrts did not clear>
+         jsr    pc,initenc
+         bis    #2000,xdre+6                     ; set RTRY bit to show transmission ended in error
+         bis    #40000,xdre+4                    ; set ERRS error summary bit
+         br     85$
+;
+; check and clear the error bits in estat and econ1
+;
+80$:
+         e28rcr estat
+         bitb   #2,@#xgnbuf
+         beq    85$
+;         xascil <xmitxx - collision>
+         e28bfs econ1,200                        ; set econ1:txrst
+         e28bfc econ1,200                        ; clear econ1:txrst
+         e28bfc estat,22                         ; clear estat:txabrt and estat:latecol
+         e28bfc eir,177                          ; clear eir
+         bis    #2000,xdre+6                     ; set RTRY bit to show transmission ended in error
+         bis    #40000,xdre+4                    ; set ERRS error summary bit
+85$:
+;
+;
+;
+90$:
+         mov    (sp)+,r0
+         rts    pc
+;
+; xmitld: load bytes from current buffer
+;
+xmitld:
+         mov    r0,-(sp)
+         mov    r1,-(sp)
+         mov    r2,-(sp)
+         mov    r3,-(sp)
+         mov    r4,-(sp)
+
+         mov    xdre+0,r3                        ; load slen into r3
+         mov    xdre+2,r1                        ; load segb
+         bic    #1,r1                            ; clean segb l      ; FIXME, we're disregarding byte alignment here
+         mov    xdre+4,r2                        ; load segb h
+         bic    #177774,r2                       ; clean segb h
+
+10$:
+         mov    r3,r0                            ; copy remainder of slen
+         cmp    #xmchunk,r3                      ; is the actual length left > xmchunk
+         bge    20$                              ; no
+         mov    #xmchunk,r0                      ; set length for this run
+20$:
+         mov    r0,r4                            ; if length less than xmchunk, set it to the actual length
+         bit    #1,r4                            ; check if it is an even number
+         beq    22$                              ; branch if it is
+         inc    r4                               ; make length of xubm run an even number
+22$:
+;         xasciz <xubm       : >
+;         mov    r2,workw                         ; show r2, segb h
+;         xwhx   workw,2
+;         mov    r1,workw                         ; show r1, segb l
+;         xwhx   workw,2
+;         xasciz < >
+;         mov    r4,workw                         ; show r4, length of this xubm run
+;         xwhx   workw,2
+;         xasciz < >
+;         mov    xmitlen,workw                    ; show xmitlen, current offset in frame
+;         xwhx   workw,2
+;         xascil
+
+;
+; setup xubm for transfer from main system core to our buffer - length limited by logic above
+;
+         mov    r1,@#xmsysl
+         mov    r2,@#xmsysh
+         mov    #buf,@#xmlocl
+         movb   #0,@#xmdir
+         movb   r4,@#xmlen
+;
+; deal with the first part of the frame
+;
+         tst    xmitlen                          ; check if this is the first part of the frame? then we need to set the mac address into the buffer
+         bne    26$
+;
+; set mch bit for transmit ring entry
+;
+         clr    xmitmch
+         cmpb   dlaa+0,buf
+         bne    25$
+         cmpb   dlaa+1,buf+1
+         bne    25$
+         cmpb   dlaa+2,buf+2
+         bne    25$
+         cmpb   dlaa+3,buf+3
+         bne    25$
+         cmpb   dlaa+4,buf+4
+         bne    25$
+         cmpb   dlaa+5,buf+5
+         bne    25$
+         mov    #1,xmitmch
+;
+; set our own address into the frame
+;
+25$:
+         movb   dlaa+0,buf+6
+         movb   dlaa+1,buf+7
+         movb   dlaa+2,buf+10
+         movb   dlaa+3,buf+11
+         movb   dlaa+4,buf+12
+         movb   dlaa+5,buf+13
+;
+;         xasciz <xmitld fib : >                  ; output frame data if this is the first round
+;         xbhx   buf,6                            ; six bytes dest addr
+;         xasciz < : >
+;         xbhx   buf+6,6                          ; six bytes src addr
+;         xasciz < : >
+;         xbhx   buf+14,2                         ; two bytes proto/length
+;         xascil
+26$:
+         add    r0,xmitlen
+
+30$:
+         mov    #buf,@#xgbxfb                     ; setup address of data for busmaster
+         mov    r0,@#xgbxfl                       ; set length in busmaster and kick it off
+;
+40$:
+         add    r0,r1                            ; add length of run to low
+         adc    r2                               ; carry to high
+
+         cmp    #xmchunk,r3                      ; check what we did against the chunk size
+         bge    50$                              ; did we do less than the max chunk? then we're done apparently
+         sub    #xmchunk,r3                      ; did a full chunk, subtract it from the remainder of slen
+         jmp    10$                              ; and go for the next chunk
+50$:
+         mov    (sp)+,r4
+         mov    (sp)+,r3
+         mov    (sp)+,r2
+         mov    (sp)+,r1
+         mov    (sp)+,r0
+         rts    pc
+;
+; xmitrb: release current buffer from xmit ring
+;
+xmitrb:
+         bit    #400,xdre+4                      ; enp bit set?
+         bne    30$                              ; yes
+         bit    #100000,xdre+14                  ; own bit set in next buffer?
+         bne    30$                              ; yes
+;
+; not end, and the next buffer is not owned. Must release the buffer and set error codes
+;
+         bis    #40000,xdre+4                   ; err summary bit
+         bis    #100000,xdre+6                  ; set bufl
+;
+; reset own and write back
+;
+30$:
+         bic    #100000,xdre+4                  ; clear own
+         jsr    pc,putxdre                      ; write back
+         rts    pc
+;
+; pktin: deal with packets incoming on the enc28j60
+;
+pktin:
+         mov    r0,-(sp)
+         mov    r1,-(sp)
+         mov    r2,-(sp)
+         mov    r3,-(sp)
+         mov    r4,-(sp)
+         mov    r5,-(sp)
+         clr    recvdw                 ; clear flag, did not do any work yet
+;
+; check if we are running
+;
+         tst    running               ;; FIXME does this make sense? after all we;re coming here through pktin.
+         bne    5$
+         jmp    90$
+;
+; check if there is a free buffer on the receive ring. If there isn't, skip - and hope that the enc28j60 has enough space to buffer
+;
+5$:
+         tst    rcurrl                 ; ring pointer valid?
+         bne    10$                    ; yes
+         tst    rcurrh                 ; ring pointer valid?
+         bne    10$                    ; yes
+         jmp    90$                    ; no - can't even check buffer space yet
+;
+; read epktcnt
+;
+10$:
+         e28b1                         ; bank 1
+         e28rcr epktcnt                ; read epktcnt
+         cmp    @#xgnbuf,#0            ; is it zero?
+         bne    15$                    ; no, there's work here
+         jmp    90$
+15$:
+;
+; check if there is a buffer free
+;
+         jsr    pc,getrdre             ; might be current, but refresh just to be sure
+         bit    #100000,rdre+4         ; own?
+         bne    17$                    ; yes, we're ok
+         jmp    90$                    ; not own - skip pktin
+17$:
+;
+; print how many packets are waiting
+;
+;         xascil <--->
+;         xasciz <pktin - epktcnt : >
+;         e28prb
+;         jsr    pc,dumpr
+;
+; read two bytes for the npp
+;
+         e28rbm                        ; read a word from buffer memory; this should be the next packet pointer
+         mov    @#xgnbuf,npp           ; store for now
+;         xasciz < pktin - npp : >       ; print npp
+;         e28prw
+;
+; read the next four bytes; that should be the receive status vector, with the frame length in the first two bytes
+;
+         e28rbm                        ; read a word from buffer memory; this should be the frame length
+         mov    @#xgnrbf,flen          ; store for now
+;         xasciz < flen : >      ; print flen
+;         e28prw
+         e28rbm
+;         xasciz < flags : >
+;         e28prw
+;         xascil
+;
+; process frame data
+;
+20$:
+         jsr    pc,getfr
+;
+; set erdpt to where the next frame starts
+;
+30$:
+         e28b0                         ; bank 0
+         mov    #<erdptl*400>+40000,r0 ; ouch, this is somewhat awkward
+         bisb   npp+1,r0
+         mov    r0,@#xgnwcr
+         mov    #<erdpth*400>+40000,r0
+         bisb   npp,r0
+         mov    r0,@#xgnwcr
+;
+; release the buffer space in the enc28j60
+;
+         mov    #<erxrl*400>+40000,r0  ; ouch, this is somewhat awkward
+         bisb   npp+1,r0
+         mov    r0,@#xgnwcr
+         mov    #<erxrh*400>+40000,r0
+         bisb   npp,r0
+         mov    r0,@#xgnwcr
+;
+; debug some
+;
+;         xascil
+;         jsr    pc,dumpr
+;
+; dec epktcnt
+;
+         e28bfs econ2,100              ; decrement epktcnt
+         e28b1                         ; bank 1
+;
+; done, exit
+;
+90$:
+         mov    (sp)+,r5
+         mov    (sp)+,r4
+         mov    (sp)+,r3
+         mov    (sp)+,r2
+         mov    (sp)+,r1
+         mov    (sp)+,r0
+         rts pc
+;
+; getfr: move a frame from the chip onto the receive ring buffer
+;
+getfr:
+         mov    r0,-(sp)
+         mov    r1,-(sp)
+         mov    r2,-(sp)
+         mov    r3,-(sp)
+         mov    r4,-(sp)
+         mov    r5,-(sp)
+
+         tst    rcurrl
+         bne    2$
+         tst    rcurrh
+         bne    2$
+         jmp    95$
+2$:
+         mov    flen,r3
+         clr    mlen
+         jsr    pc,getrdre             ; might be current, but refresh just to be sure
+         mov    rdre+2,r2              ; segbl into r2
+         mov    rdre+4,r4              ; segbh into r4
+         bic    #177774,r4             ; clean segbh
+         mov    rdre,r5                ; slen into r5
+         clr    rdre+6                 ; start clean
+         bit    #100000,rdre+4         ; own?
+         beq    5$                     ; current buffer is not own
+         bis    #1000,rdre+4           ; set stp
+         br     10$
+5$:
+         bis    #2000,@#pcsr0          ; rcbi
+         jmp    95$                    ; done here!
+
+10$:
+         mov    r3,r0
+         cmp    #rxchunk,r3            ; is the actual length left > 20
+         bge    20$                    ; no
+         mov    #rxchunk,r0            ; set length for this run
+20$:
+         cmp    r5,r0
+         bge    22$
+         mov    r5,r0
+22$:
+         mov    r0,r1                  ; r1 now has copy of noof bytes
+         mov    #buf,@#xgbrtb          ; set receive to for busmaster
+         mov    r0,@#xgbrtl            ; kick off busmaster
+;
+40$:
+         tst    mlen
+         bne    41$
+         jsr    pc,filt
+         tst    r1
+         bne    41$
+;         xascil <drop>
+         jmp    95$
+41$:
+         mov    r0,r1                  ; copy length
+         bit    #1,r1                  ; uneven number of bytes?
+         beq    42$                    ; no
+         inc    r1                     ; round up to the next word
+42$:
+;         xasciz < xubm : >
+;         mov    r4,workw
+;         xwhx   workw,1
+;         mov    r2,workw
+;         xwhx   workw,1
+;         mov    r1,workw
+;         xwhx   workw,1
+;         xascil
+
+         mov    r2,@#xmsysl            ; dest low word addr
+         mov    r4,@#xmsysh            ; dest high word addr
+         mov    #buf,@#xmlocl          ; src addr
+         movb   #1,@#xmdir             ; direction - to xu busmaster
+         tst    r1
+         beq    48$
+         movb   r1,@#xmlen
+48$:
+;
+;
+;
+         mov    r0,r1                  ; copy length of run
+         add    r1,r2
+         adc    r4
+         sub    r1,r5
+         add    r1,mlen
+         sub    r1,r3                  ; subtract actual run length from frame length
+         cmp    #0,r3                  ; finished frame?
+         bge    90$                    ; yes
+
+50$:
+         cmp    r5,#0                  ; buffer filled?
+         bgt    60$
+
+;         xascil <BAZINGA!!!!!>
+         tst    drdc                   ; can we do data chaining?
+         beq    52$                    ; yes, go on
+         add    mlen,rdre+6            ; set message length - leave other bits in there intact, given that we started out at zero...
+         bis    #100000,rdre+6         ; set bufl
+         bis    #40000,rdre+4          ; set errs
+         br     90$
+52$:
+
+         bit    #100000,rdre+14        ; do we own the next buffer?
+         bne    53$                    ; yes
+         add    mlen,rdre+6            ; set message length - leave other bits in there intact, given that we started out at zero...
+         bis    #100000,rdre+6         ; set bufl
+         bis    #40000,rdre+4          ; set errs
+         br     90$
+
+53$:
+         bic    #100000,rdre+4         ; clear own
+         jsr    pc,putrdre                      ; write back
+         mov    rnexth,rcurrh          ; next buffer
+         mov    rnextl,rcurrl
+         jsr    pc,getrdre             ; might be current, but refresh just to be sure
+         mov    rdre+2,r2              ; segbl into r2
+         mov    rdre+4,r4              ; segbh into r4
+         bic    #177774,r4             ; clean segbh
+         mov    rdre,r5                ; slen into r5
+         clr    rdre+6                 ; start clean
+         jmp    10$                    ; current buffer is own - we're in business
+60$:
+         jmp    10$
+;
+;
+;
+90$:
+         bit    #100000,rdre+4
+         beq    95$                    ; not own
+         bis    #400,rdre+4            ; set enp
+         bic    #100000,rdre+4         ; clear own
+         bit    #100000,rdre+6         ; bufl already set?
+         bne    91$                    ; yes, skip setting mlen
+         add    mlen,rdre+6            ; set message length - leave other bits in there intact, given that we started out at zero...
+91$:
+         tst    drdc
+         beq    92$
+         bis    #20000,rdre+6          ; set nchn
+92$:
+         jsr    pc,putrdre                      ; write back
+         mov    rnexth,rcurrh
+         mov    rnextl,rcurrl
+         jsr    pc,getrdre
+95$:
+         mov    (sp)+,r5
+         mov    (sp)+,r4
+         mov    (sp)+,r3
+         mov    (sp)+,r2
+         mov    (sp)+,r1
+         mov    (sp)+,r0
+99$:
+         rts    pc
+;
+; filt: check first 20 bytes to see if we want this frame
+; we want a frame if the type is x0800 or x0806, and if the dest mac is broadcast or our dlaa, and the src is not our dlaa
+;
+filt:
+         tst    mltlen                 ; was a list of multicast addresses set by the host?
+         bne    60$                    ; branch if yes, skip filter
+         cmpb   buf+14,#10             ; ethertype should be 0800 or 0806
+         bne    90$
+         cmpb   buf+15,#0
+         beq    20$
+         cmpb   buf+15,#6
+         beq    20$
+         br     90$
+;
+20$:
+         cmpb   buf,#377               ; check for broadcast
+         bne    30$
+         cmpb   buf+1,#377
+         bne    30$
+         cmpb   buf+2,#377
+         bne    30$
+         cmpb   buf+3,#377
+         bne    30$
+         cmpb   buf+4,#377
+         bne    30$
+         cmpb   buf+5,#377
+         bne    30$
+         br     50$
+;
+30$:
+         cmpb   buf,dlaa               ; check if our own mac address is the destination
+         bne    40$
+         cmpb   buf+1,dlaa+1
+         bne    40$
+         cmpb   buf+2,dlaa+2
+         bne    40$
+         cmpb   buf+3,dlaa+3
+         bne    40$
+         cmpb   buf+4,dlaa+4
+         bne    40$
+         cmpb   buf+5,dlaa+5
+         bne    40$
+         br     50$
+40$:
+         br     90$
+;
+50$:
+         cmpb   buf+6,dlaa             ; check if our own mac address is the source
+         bne    60$
+         cmpb   buf+7,dlaa+1
+         bne    60$
+         cmpb   buf+10,dlaa+2
+         bne    60$
+         cmpb   buf+11,dlaa+3
+         bne    60$
+         cmpb   buf+12,dlaa+4
+         bne    60$
+         cmpb   buf+13,dlaa+5
+         bne    60$
+         br     90$
+60$:
+         clr    r1
+         inc    r1
+         rts    pc
+90$:
+         clr    r1
+         rts    pc
+;
+; init enc28j60 chip connected to spi xubg peripheral on our bus
+;
+initenc:
+;
+; send the chip a reset command
+;
+0$:
+         xascil <init enc28j60>
+         e28src
+         jsr    pc,waitabit
+;
+; check estat
+;
+1$:
+         e28rcr estat                  ; no need to set bank, estat is in all banks
+         xasciz <estat : >
+         e28prb
+         xascil
+         bitb   @#xgnbuf,#1            ; check if the expected value is there
+         beq    1$
+;
+; read erdptl; after reset, this should be set to 372; this demonstrates a regular rcr works as it should
+;
+         e28b0                        ; set bank 0
+         e28rcr 0                     ; read erdptl @ 0
+         xasciz <erdptl: >
+         e28prb                       ; print the result
+         xascil
+         cmpb   @#xgnbuf,#372
+         beq    2$
+         xascil <test 1 FAILED>
+         br     0$
+2$:
+;
+; read revid
+;
+         e28b3                        ; set bank 3
+         e28rcr erevid                ; read revid
+         xasciz <rev: >
+         e28prb                       ; print the result
+         xascil
+;
+; read maclcon2 - a mac register, so special processing; after reset, it should be set to 67; this demonstrates a read from mac control register works as it should
+;
+         e28b2                        ; set bank 2
+         e28rcm maclc2                ; read maclcon2
+         xasciz <maclcon2 : >
+         e28prb                       ; print the result
+         xascil
+         cmpb   @#xgnbuf,#67
+         beq    3$
+         xascil <test 2 FAILED>
+         jmp    0$
+3$:
+;
+; write 1 to macon1 - a mac register, so special processing; after reset it should read 0 and after writing it should read 1; this demonstrates writing to a mac register
+;
+         e28b2                         ; set bank 2
+         e28rcm macon1
+         xasciz <macon1R: >
+         e28prb
+         xascil
+         cmpb   @#xgnbuf,#0
+         beq    4$
+         xascil <test 3 FAILED>
+         jmp    0$
+4$:
+         e28wcr macon1,1               ; test write a 1 to macon1
+         e28rcm macon1
+         xasciz <macon1W: >
+         e28prb
+         xascil
+         cmpb   @#xgnbuf,#1
+         beq    5$
+         xascil <test 4 FAILED>
+         jmp    0$
+5$:
+;
+; read phstat2
+;
+         clr    r0
+6$:
+         e28b2
+         xasciz <phstat2 :>
+         e28wcr mira,21                ; phstat2,0x11 - 21
+         e28wcr micmd,1                ; read mii
+;
+7$:
+         e28b3
+         e28rcm mistat
+         xasciz < mistat : >
+         e28prb
+         bitb   @#xgnbuf,#1            ; check if the expected value is there
+         bne    7$
+;
+         e28b2
+         xasciz < micmd : >
+         e28rcm micmd
+         e28prb
+         e28wcr micmd,0                ; read mii, end operation
+         xasciz < micmd : >
+         e28rcm micmd
+         e28prb
+
+         e28b2
+         xasciz < mirdh:mirdl : >
+         e28rcm mirdh
+         movb   @#xgnbuf,r1
+         e28prb
+         e28rcm mirdl
+         e28prb
+         xascil
+
+         bitb   r1,#4
+         beq    8$
+         xascil <phstat2: link is up>
+         br     10$
+8$:
+         inc    r0
+         cmp    r0,#20
+         blt    6$
+         xascil <not waiting for link to come up>
+         br    10$
+;
+; further mac initialization
+;
+10$:
+         bitb   r1,#2
+         beq    12$
+         xascil <phstat2: hw set full duplex>
+         mov    r1,fdx
+         br     14$
+12$:
+         xascil <phstat2: hw set half duplex>
+         clr    fdx
+         br 14$
+14$:
+;
+; check if we want full duplex, and if so set it in the mac and update the flag
+;
+         jsr    pc,sfdx
+;
+; initialize the chip acc. ch6 in the manual
+;
+         e28b2                         ; set bank 2
+         e28wcr macon2,0               ; clear macon2
+         e28rcm macon2
+         xasciz <macon2: >
+         e28prb
+         xascil
+         e28wcr macon1,15              ; set txpaus,rxpaus,marxen in macon1
+         e28rcm macon1
+         xasciz <macon1: >
+         e28prb
+         xascil
+
+         e28b2                         ; set bank 2
+         tst    fdx
+         bne    18$
+         e28wcr macon3,360             ; set padcfg=111,txcrcen,halfdpx
+         br     20$
+18$:
+         e28wcr macon3,361             ; set padcfg=111,txcrcen,fulldpx
+20$:
+         e28rcm macon3
+         xasciz <macon3: >
+         e28prb
+         xascil
+;         e28wcr macon4,100             ; set defer
+         e28wcr mabbipg,25
+         e28wcr maipgl,22
+         e28wcr maipgh,14
+;
+; set mac address
+;
+         jsr    pc,setlaa
+;
+; set multicast filter
+;
+         jsr    pc,setmult
+;
+; memory bank initialization
+;
+         e28b0
+         e28wcr erxstl,0               ; set receive buffer start address to 0:0
+         e28wcr erxsth,0
+         e28wcr erxndl,377             ; set receive buffer end address to 30:377 - 0x18ff
+         e28wcr erxndh,30
+         e28wcr erdptl,0               ; set read pointer to 0:0
+         e28wcr erdpth,0
+         e28wcr erxrl,0                ; set read limit to 0:0
+         e28wcr erxrh,0
+;
+; enable receive
+;
+         e28bfs econ1,4                ; set rxen in econ1
+;
+; see how we did
+;
+         jsr    pc,dumpr
+;
+; done
+;
+         rts    pc
+;
+; setmult : set the chip to receive multicast
+;
+setmult:
+         tst    mltlen                 ; did the host give us a list of multicast addresses of length > 0?
+         beq    20$                    ; branch if the length is zero
+         e28b1
+         e28bfs erxfcon,2              ; enable multicast
+         br     90$
+20$:
+         e28b1
+         e28bfc erxfcon,2              ; disable multicast
+90$:
+         rts    pc
+;
+; sfdx : check if we want to force fdx, and if so update the phcon1 to reflect that
+;
+sfdx:
+         bit    #1,@#xu28mm            ; check fdx bit in mode word
+         beq    2$                     ; not set
+         mov    #1,fdx                 ; set the flag
+         clr    hdx                    ; clear hdx flag
+         xascil <forcing full duplex>
+         br     5$                     ; proceed to force fdx
+;
+2$:
+         bit    #2,@#xu28mm            ; check hdx bit in mode word
+         beq    4$                     ; not set
+         mov    #1,hdx                 ; set the flag
+         clr    fdx                    ; clear hdx flag
+         xascil <forcing half duplex>
+         br     5$                     ; proceed to force hdx
+;
+4$:
+         xascil <fdx/hdx not set, left at hw default>
+         jmp    90$
+;
+5$:
+         xasciz <phcon1 write :>
+         e28b2
+         e28wcr mira,0                 ; phcon1,0x00 - 0
+         e28wcr miwrl,0                ; write low byte to 0
+         tst    fdx                    ; check what we wanted again?
+         beq    8$                     ; branch if fdx not set
+         e28wcr miwrh,1                ; write high byte to 1 - set fdx in phy
+         br     10$
+8$:
+         e28wcr miwrh,0                ; write high byte to 0 - set hdx in phy
+         br     10$
+10$:
+         e28b3
+         e28rcm mistat
+         xasciz < mistat : >
+         e28prb
+         bitb   @#xgnbuf,#1            ; check if the expected value is there
+         bne    10$
+         xascil < done>
+;
+         xasciz <phcon1 check :>
+         e28b2
+         e28wcr mira,0                 ; phcon1,0x00 - 0
+         e28wcr micmd,1                ; read mii
+20$:
+         e28b3
+         e28rcm mistat
+         xasciz < mistat : >
+         e28prb
+         bitb   @#xgnbuf,#1            ; check if the expected value is there
+         bne    20$
+;
+         e28b2
+         xasciz < micmd : >
+         e28rcm micmd
+         e28prb
+         e28wcr micmd,0                ; read mii, end operation
+         xasciz < micmd : >
+         e28rcm micmd
+         e28prb
+
+         e28b2
+         xasciz < mirdh:mirdl : >
+         e28rcm mirdh
+         e28prb
+         e28rcm mirdl
+         e28prb
+         xascil
+;
+         e28b2
+         xasciz <phstat2 :>
+         e28wcr mira,21                ; phstat2,0x11 - 21
+         e28wcr micmd,1                ; read mii
+;
+30$:
+         e28b3
+         e28rcm mistat
+         xasciz < mistat : >
+         e28prb
+         bitb   @#xgnbuf,#1            ; check if the expected value is there
+         bne    30$
+;
+         e28b2
+         xasciz < micmd : >
+         e28rcm micmd
+         e28prb
+         e28wcr micmd,0                ; read mii, end operation
+         xasciz < micmd : >
+         e28rcm micmd
+         e28prb
+
+         e28b2
+         xasciz < mirdh:mirdl : >
+         e28rcm mirdh
+         movb   @#xgnbuf,r1
+         e28prb
+         e28rcm mirdl
+         e28prb
+         xascil
+;
+90$:
+         rts    pc
+;
+; dumpr : collect registers from the chip and print
+;
+dumpr:
+                                       ; buffer pointers
+         e28b0
+         xascil <--->
+         xasciz <buf  - erxst : >
+         e28rcr erxsth
+         e28prb
+         e28rcr erxstl
+         e28prb
+         xasciz < erxnd : >
+         e28rcr erxndh
+         e28prb
+         e28rcr erxndl
+         e28prb
+         xasciz < erdpt : >
+         e28rcr erdpth
+         e28prb
+         e28rcr erdptl
+         e28prb
+         xasciz < erxrdpt : >
+         e28rcr erxrh
+         e28prb
+         e28rcr erxrl
+         e28prb
+         xasciz < etxst : >
+         e28rcr etxsth
+         e28prb
+         e28rcr etxstl
+         e28prb
+         xasciz < etxnd : >
+         e28rcr etxndh
+         e28prb
+         e28rcr etxndl
+         e28prb
+         xascil
+                                       ; mac state
+         e28b2
+         xasciz <mac  - macon1 : >
+         e28rcm macon1
+         e28prb
+         xasciz < macon3 : >
+         e28rcm macon3
+         e28prb
+         xasciz < macon4 : >
+         e28rcm macon4
+         e28prb
+         xasciz < mabbipg : >
+         e28rcm mabbipg
+         e28prb
+         xasciz < maclclon1 : >
+         e28rcm maclc1
+         e28prb
+         xasciz < maclclon2 : >
+         e28rcm maclc2
+         e28prb
+         xascil
+                                       ; mac address
+         e28b3
+         xasciz <bia  - addr : >
+         e28rcm maadr1
+         e28prb
+         xasciz <:>
+         e28rcm maadr2
+         e28prb
+         xasciz <:>
+         e28rcm maadr3
+         e28prb
+         xasciz <:>
+         e28rcm maadr4
+         e28prb
+         xasciz <:>
+         e28rcm maadr5
+         e28prb
+         xasciz <:>
+         e28rcm maadr6
+         e28prb
+         xascil
+                                       ; chip state
+         xasciz <stat - estat : >
+         e28rcr estat
+         e28prb
+         xasciz < econ2 : >
+         e28rcr econ2
+         e28prb
+         xasciz < econ1 : >
+         e28rcr econ1
+         e28prb
+         xasciz < eie : >
+         e28rcr eie
+         e28prb
+         xasciz < eir : >
+         e28rcr eir
+         e28prb
+         xascil
+;
+         rts    pc
+;
+; setlaa : set the mac address into the enc28j60
+;
+setlaa:
+         e28b3
+         mov    #<maadr1*400>+40000,r0 ; ouch, this is somewhat awkward
+         bisb   dlaa,r0
+         mov    r0,@#xgnwcr
+         mov    #<maadr2*400>+40000,r0 ; ouch, this is somewhat awkward
+         bisb   dlaa+1,r0
+         mov    r0,@#xgnwcr
+         mov    #<maadr3*400>+40000,r0 ; ouch, this is somewhat awkward
+         bisb   dlaa+2,r0
+         mov    r0,@#xgnwcr
+         mov    #<maadr4*400>+40000,r0 ; ouch, this is somewhat awkward
+         bisb   dlaa+3,r0
+         mov    r0,@#xgnwcr
+         mov    #<maadr5*400>+40000,r0 ; ouch, this is somewhat awkward
+         bisb   dlaa+4,r0
+         mov    r0,@#xgnwcr
+         mov    #<maadr6*400>+40000,r0 ; ouch, this is somewhat awkward
+         bisb   dlaa+5,r0
+         mov    r0,@#xgnwcr
+         rts    pc
+;
+; getpcbb: xubm the pcbb into our memory
+;
+getpcbb:
+         mov    pcbbl,@#xmsysl
+         mov    pcbbh,@#xmsysh
+         mov    #pcbb,@#xmlocl
+         movb   #0,@#xmdir
+         movb   #10,@#xmlen
+         rts    pc
+;
+; putpcbb: xubm our pcbb copy into the unibus memory
+;
+putpcbb:
+         mov    pcbbl,@#xmsysl
+         mov    pcbbh,@#xmsysh
+         mov    #pcbb,@#xmlocl
+         movb   #1,@#xmdir
+         movb   #10,@#xmlen
+         rts    pc
+;
+; getudbb: get udbb from unibus, address in pcbb must be valid and length must be set in udbblen
+;
+getudbb:
+         mov    pcbb+2,@#xmsysl
+         mov    pcbb+4,@#xmsysh
+         mov    #udbb,@#xmlocl
+         movb   #0,@#xmdir
+         movb   udbblen,@#xmlen
+         rts    pc
+;
+; putudbb: move udbb to unibus, address in pcbb must be valid and length must be set in udbblen
+;
+putudbb:
+         mov    pcbb+2,@#xmsysl
+         mov    pcbb+4,@#xmsysh
+         mov    #udbb,@#xmlocl
+         movb   #1,@#xmdir
+         movb   udbblen,@#xmlen
+         rts    pc
+;
+; getrdre: read receive descriptor ring entry from unibus
+;
+getrdre:
+         mov    rcurrl,@#xmsysl
+         mov    rcurrh,@#xmsysh
+         mov    #rdre,@#xmlocl
+         movb   #0,@#xmdir
+         movb   #10,@#xmlen
+
+         cmp    rcurrl,rdrmxl             ; need to wrap?
+         bne    10$
+         cmp    rcurrh,rdrmxh
+         bne    10$
+         mov    rdrbh,rnexth              ; wrap, rnext is first buffer in ring
+         mov    rdrbl,rnextl
+         br     20$
+10$:
+         mov    rcurrl,rnextl
+         mov    rcurrh,rnexth
+         add    relen,rnextl
+         adc    rnexth
+         add    relen,rnextl                     ; words, so add twice
+         adc    rnexth
+20$:
+         mov    rnextl,@#xmsysl
+         mov    rnexth,@#xmsysh
+         mov    #rdre+10,@#xmlocl
+         movb   #0,@#xmdir
+         movb   #10,@#xmlen
+         rts    pc
+;
+; putrdre: copy receive descriptor ring entry back onto unibus
+;
+putrdre:
+         mov    r0,-(sp)
+         mov    r1,-(sp)
+
+;         xasciz <recvpl put : >
+;         xwhx   rcurrh,2
+;         xwhx   rcurrl,2
+;         xasciz < >
+;         xwhx   rdre,10
+;         xascil
+
+         mov    rcurrl,r0
+         mov    rcurrh,r1
+         add    #4,r0
+         adc    r1
+         mov    r0,@#xmsysl
+         mov    r1,@#xmsysh
+         mov    #rdre+4,@#xmlocl
+         movb   #1,@#xmdir
+         movb   #4,@#xmlen
+         mov    #1,recvdw
+
+         mov    (sp)+,r1
+         mov    (sp)+,r0
+         rts    pc
+;
+; putxdre: copy transmit descriptor ring entry back onto unibus
+;
+putxdre:
+         mov    r0,-(sp)
+         mov    r1,-(sp)
+
+;         xasciz <xmitpl put : >
+;         xwhx   xcurrh,2
+;         xwhx   xcurrl,2
+;         xasciz < >
+;         xwhx   xdre,10
+;         xascil
+
+         mov    xcurrl,r0
+         mov    xcurrh,r1
+         add    #4,r0
+         adc    r1
+         mov    r0,@#xmsysl
+         mov    r1,@#xmsysh
+         mov    #xdre+4,@#xmlocl
+         movb   #1,@#xmdir
+         movb   #4,@#xmlen
+         mov    #1,xmitdw
+
+         mov    (sp)+,r1
+         mov    (sp)+,r0
+         rts    pc
+;
+; getxcnh: copy transmit descriptor ring entry from unibus at xcurr into xdre, find which buf is next, copy that to xdre+10
+;
+getxcnh:
+         mov    xcurrl,@#xmsysl
+         mov    xcurrh,@#xmsysh
+         mov    #xdre,@#xmlocl
+         movb   #0,@#xmdir
+         movb   #10,@#xmlen
+
+         cmp    xcurrl,tdrmxl             ; need to wrap?
+         bne    10$
+         cmp    xcurrh,tdrmxh
+         bne    10$
+         mov    tdrbh,xnexth              ; wrap, xnext is first buffer in ring
+         mov    tdrbl,xnextl
+         br     20$
+10$:
+         mov    xcurrl,xnextl
+         mov    xcurrh,xnexth
+         add    telen,xnextl
+         adc    xnexth
+         add    telen,xnextl                     ; words, so add twice
+         adc    xnexth
+20$:
+         mov    xnextl,@#xmsysl
+         mov    xnexth,@#xmsysh
+         mov    #xdre+10,@#xmlocl
+         movb   #0,@#xmdir
+         movb   #10,@#xmlen
+
+;         xasciz <getxcnh    : >
+;         xwhx   xcurrh,2
+;         xwhx   xcurrl,2
+;         xasciz < >
+;         xwhx   xnexth,2
+;         xwhx   xnextl,2
+;         xascil
+
+         rts    pc
+;
+; set mode bits into chip
+;
+setmodebits:                           ; FIXME not yet
+         rts    pc
+;
+; print an ascii zero terminated string, string directly follows jsr pc insn
+;
+xasciz:
+         mov r1,-(sp)                  ; push r1
+         mov 2(sp),r1                  ; set r1 to return address
+10$:
+         tstb @#177564                 ; output busy?
+         bpl 10$                       ; yes, spin
+         tstb (r1)                     ; byte zero?
+         beq 20$                       ; yes, exit
+         movb (r1)+,@#177566           ; move byte into transmit register
+         br 10$                        ; next byte
+20$:
+         inc r1
+         bit #1,r1                     ; check if even address
+         beq 30$                       ; yes
+         inc r1                        ; no - move to next byte
+30$:
+         mov r1,2(sp)                  ; correct stored return address
+         mov (sp)+,r1                  ; pop r1
+         rts pc                        ; return to corrected pc
+;
+; print the xubg work register, one byte
+;
+xubgpb:
+         mov r1,-(sp)
+         mov @#xgnbuf,r1
+         jsr pc,bhexb
+         mov (sp)+,r1
+         rts pc
+;
+; print the xubg work register, one word
+;
+xubgpw:
+         mov r1,-(sp)
+         mov @#xgnbuf,r1
+         jsr pc,bhexb
+         mov @#xgnbuf,r1
+         swab r1
+         jsr pc,bhexb
+         mov (sp)+,r1
+         rts pc
+;
+; print the xubg work register, one word, bytes swapped
+;
+xubgpx:
+         mov r1,-(sp)
+         mov @#xgnrbf,r1
+         jsr pc,bhexb
+         xasciz < >
+         mov @#xgnrbf,r1
+         swab r1
+         jsr pc,bhexb
+         xasciz < >
+         mov (sp)+,r1
+         rts pc
+;
+; print a variable number of hex bytes, separated by space
+;
+xbhx:
+         mov r5,-(sp)
+         mov 2(sp),r5
+         add #4,2(sp)
+         mov r0,-(sp)
+         mov r1,-(sp)
+         mov r2,-(sp)
+         mov 0(r5),r2
+         mov 2(r5),r0
+10$:
+         movb (r2)+,r1
+         jsr pc,bhexb
+         dec r0
+         tst r0
+         beq 30$
+20$:
+         tstb @#177564                 ; output busy?
+         bpl 20$                       ; yes, spin
+         movb #40,@#177566             ; move byte into transmit register
+         br 10$
+30$:
+         mov (sp)+,r2
+         mov (sp)+,r1
+         mov (sp)+,r0
+         mov (sp)+,r5
+         rts pc
+;
+; print a variable number of hex words, separated by space
+;
+xwhx:
+         mov r5,-(sp)
+         mov 2(sp),r5
+         add #4,2(sp)
+         mov r0,-(sp)
+         mov r1,-(sp)
+         mov r2,-(sp)
+         mov 0(r5),r2
+         mov 2(r5),r0
+10$:
+         mov (r2)+,r1                  ; load the word
+         swab r1                       ; high byte first
+         jsr pc,bhexb
+         swab r1                       ; swap to low byte
+         jsr pc,bhexb
+         dec r0                        ; count in bytes, decrement twice
+         tst r0                        ; but check for zero anyway - dont want 65536 words, ever
+         beq 30$
+         dec r0
+         tst r0
+         beq 30$
+20$:
+         tstb @#177564                 ; output busy?
+         bpl 20$                       ; yes, spin
+         movb #40,@#177566             ; move byte into transmit register
+         br 10$
+30$:
+         mov (sp)+,r2
+         mov (sp)+,r1
+         mov (sp)+,r0
+         mov (sp)+,r5
+         rts pc
+;
+; print an ascii zero terminated string, r1 has pointer to string
+;
+basciz:
+         mov r1,-(sp)
+10$:
+         tstb @#177564                 ; output busy?
+         bpl 10$                       ; yes, spin
+         tstb (r1)                     ; byte zero?
+         beq 20$                       ; yes, exit
+         movb (r1)+,@#177566           ; move byte into transmit register
+         br 10$                        ; next byte
+20$:
+         mov (sp)+,r1
+         rts pc                        ; exit
+;
+; print a hex byte, contained in r1 lower byte
+;
+bhexb:
+         mov r0,-(sp)
+         mov r1,-(sp)
+         mov r1,r0
+         asr r0
+         asr r0
+         asr r0
+         asr r0
+         bic #177760,r0
+         add #hextab,r0
+10$:
+         tstb @#177564                 ; output busy?
+         bpl 10$                       ; yes, spin
+         movb (r0),@#177566            ; move byte into transmit register
+         bic #177760,r1
+         add #hextab,r1
+20$:
+         tstb @#177564                 ; output busy?
+         bpl 20$                       ; yes, spin
+         movb (r1),@#177566            ; move byte into transmit register
+         mov (sp)+,r1
+         mov (sp)+,r0
+         rts pc
+;
+; print two hex bytes separated by space, followed by crlf. Input in bytes pointed to by r1
+;
+bhx2:
+         mov r0,-(sp)
+         mov #2,r0
+         jsr pc,bhx
+         mov (sp)+,r0
+         rts pc
+;
+; print a variable number of hex bytes, separated by space, followed by crlf. Input in bytes pointed to by r1, r0 has length of buffer.
+;
+bhx:
+         mov r1,-(sp)
+         mov r2,-(sp)
+         mov r1,r2
+10$:
+         movb (r2)+,r1
+         jsr pc,bhexb
+         dec r0
+         tst r0
+         beq 30$
+20$:
+         tstb @#177564                 ; output busy?
+         bpl 20$                       ; yes, spin
+         movb #40,@#177566             ; move byte into transmit register
+         br 10$
+30$:
+         mov (sp)+,r2
+         mov (sp)+,r1
+         rts pc
+;
+; init - clear variables and status registers to their initial values
+;
+init:
+         clr    running
+         clr    flen
+         clr    drdc
+         clr    modebits
+         clr    mltlen
+
+         clr    tdrbh
+         clr    tdrbl
+         clr    telen
+         clr    trlen
+         clr    rdrbh
+         clr    rdrbl
+         clr    relen
+         clr    rrlen
+
+         clr    xcurrl
+         clr    xcurrh
+         clr    rcurrl
+         clr    rcurrh
+;
+; copy the bia from the configured address
+;
+         movb   @#xu28mb,dbia
+         movb   @#xu28mb+1,dbia+1
+         movb   @#xu28mb+2,dbia+2
+         movb   @#xu28mb+3,dbia+3
+         movb   @#xu28mb+4,dbia+4
+         movb   @#xu28mb+5,dbia+5
+;
+; set up dlaa from bia
+;
+         movb   dbia,dlaa
+         movb   dbia+1,dlaa+1
+         movb   dbia+2,dlaa+2
+         movb   dbia+3,dlaa+3
+         movb   dbia+4,dlaa+4
+         movb   dbia+5,dlaa+5
+;
+; clear pcsr, insofar the hardware allows
+;
+         mov    #0,@#pcsr0                ; pcsr0 - clear any pending interrupts
+         mov    #0,@#pcsr1                ; pcsr1 - state=reset
+         mov    #0,@#pcsr2                ; pcsr2
+         mov    #0,@#pcsr3                ; pcsr3
+
+         rts    pc
+;
+; waitabit - wait loop for 65535 cycles
+;
+waitabit:
+         mov r0,-(sp)
+         clr r0
+10$:
+         inc r0
+         bne 10$
+         mov (sp)+,r0
+         rts pc
+;
+; waitajiffy - wait loop for a few cycles
+;
+waitajiffy:
+         mov r0,-(sp)
+         mov #20,r0
+10$:
+         dec r0
+         bne 10$
+         mov (sp)+,r0
+         rts pc
+;
+; dog - timer service routine, watchdog timer
+;
+dog:
+         inc dogtick
+         cmp #600.,dogtick             ; assuming 60hz clock, 10 seconds
+         bgt 90$
+         xascil <dog barks>
+         jmp xubsst
+90$:
+         rti
+;
+; static data
+;
+hextab:  .ascii /0123456789abcdef/
+
