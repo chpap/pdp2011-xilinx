@@ -21,5 +21,4 @@ regenerate them.
 ## License
 
 The PDP2011 sources are copyright Sytse van Slooten and are licensed for
-personal, non-commercial use only; see `LICENSE.pdp2011`. `LICENSE` (MIT)
-does not apply to them.
+personal, non-commercial use only; see `LICENSE`.
