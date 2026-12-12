@@ -17,6 +17,7 @@
 #   options for SYS=bsd: MODEL=70 (or 44, 45...), RHTYPE=6 (4 = RP04, 7 = RP07),
 #                           CACHE=12 (2**n 64-bit lines, 0 = off), VT=0 (console on the USB-UART)
 #   make chipdb             only (re)build the chip database for the selected place and route tool
+#                           (default: nextpnr-himbaechel's xilinx_gen.py + bbasm -> chipdb/chipdb-xc7a100t.bin)
 #   make PNR=xilinx         place and route with nextpnr-xilinx instead of nextpnr-himbaechel
 #   make clean
 #
@@ -41,8 +42,6 @@ BUILD      := build-bsd
 GENERICS_CFG = -gmodelcode=$(MODEL) -grh_type=$(RHTYPE) -gcache_log2=$(CACHE) -ghave_vt=$(VT)
 BOARDSRCS  := ddrbus.vhd top-bsd.vhd
 VSRCS      := litedram/litedram_core.v $(wildcard litedram/serv/*.v)
-# the LiteDRAM PHY (SERDES, IDELAY) has only been checked with nextpnr-xilinx
-PNR        ?= xilinx
 else
 # PDP2011 configuration (generics of n4/top.vhd)
 TOP        := n4
