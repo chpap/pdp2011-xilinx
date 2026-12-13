@@ -91,9 +91,10 @@ signal l_write : std_logic;
 -- cache
 subtype line_type is std_logic_vector(63 downto 0);
 subtype tagv_type is std_logic_vector(tag_bits downto 0);           -- valid & tag
-type data_ram_type is array(0 to cache_lines - 1) of line_type;
+-- the data rams are one byte wide each: a 64-bit wide memory would be mapped onto 4Kx9 block
+-- rams with every 9th bit in a parity bit, and those bits don't work in the open toolchain
+type byte_ram_type is array(0 to cache_lines - 1) of std_logic_vector(7 downto 0);
 type tag_ram_type is array(0 to cache_lines - 1) of tagv_type;
-signal data_ram : data_ram_type;
 signal tag_ram : tag_ram_type := (others => (others => '0'));
 signal c_rdidx : integer range 0 to cache_lines - 1;
 signal c_wridx : integer range 0 to cache_lines - 1;
@@ -156,14 +157,25 @@ begin
 -- cache rams
    gen_cache: if cache_log2 > 0 generate
       c_rdidx <= to_integer(unsigned(addr(idx_bits + 2 downto 3)));
+      gen_bytes: for i in 0 to 7 generate
+         signal data_ram : byte_ram_type;
+      begin
+         process(clk)
+         begin
+            if rising_edge(clk) then
+               if c_we = '1' then
+                  data_ram(c_wridx) <= c_wdata(8 * i + 7 downto 8 * i);
+               end if;
+               c_q(8 * i + 7 downto 8 * i) <= data_ram(c_rdidx);
+            end if;
+         end process;
+      end generate;
       process(clk)
       begin
          if rising_edge(clk) then
             if c_we = '1' then
-               data_ram(c_wridx) <= c_wdata;
                tag_ram(c_wridx) <= c_wtag;
             end if;
-            c_q <= data_ram(c_rdidx);
             t_q <= tag_ram(c_rdidx);
          end if;
       end process;

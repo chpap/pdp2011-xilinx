@@ -59,9 +59,8 @@ endif
 
 SRCDIR     := ..
 
-# no distributed (LUT) RAM: the CPU register files in LUT RAM came out with stuck bits
-# from the open flow (registers in flip-flops instead; SYNTH_FLAGS= to allow it again)
-SYNTH_FLAGS ?= -nolutram
+# extra synth_xilinx options, e.g. SYNTH_FLAGS=-nolutram
+SYNTH_FLAGS ?=
 
 # place and route: himbaechel (nextpnr-himbaechel, xilinx uarch) or xilinx (nextpnr-xilinx)
 PNR        ?= himbaechel
