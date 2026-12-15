@@ -10,13 +10,20 @@ use IEEE.STD_LOGIC_1164.ALL;
 use IEEE.NUMERIC_STD.ALL;
 
 entity tb_bsd is
+   generic(
+      have_vt : integer range 0 to 1 := 0;
+      sw_init : integer range 0 to 7 := 1;
+      vga_out : string := ""
+   );
 end tb_bsd;
 
 architecture sim of tb_bsd is
    signal clk : std_logic := '0';
    signal resetn : std_logic := '1';
    signal led : std_logic_vector(15 downto 0);
-   signal sw : std_logic_vector(2 downto 0) := "001";
+   signal sw : std_logic_vector(2 downto 0) := std_logic_vector(to_unsigned(sw_init, 3));
+   signal vga_r, vga_g, vga_b : std_logic_vector(3 downto 0);
+   signal vga_hs, vga_vs : std_logic;
    signal txd : std_logic;
    signal sd_sck, sd_cmd, sd_dat3 : std_logic;
    signal sd_dat0 : std_logic := '1';
@@ -59,12 +66,12 @@ begin
    clk <= not clk after 5 ns;
 
    dut: entity work.n4bsd
-   generic map(rh_type => 6, have_vt => 0, cons_bps => 230400)
+   generic map(rh_type => 6, have_vt => have_vt, cons_bps => 230400)
    port map(
       led => led, sw => sw,
       uart_txd => txd, uart_rxd => '1',
       ps2_clk => '1', ps2_data => '1',
-      vga_r => open, vga_g => open, vga_b => open, vga_hs => open, vga_vs => open,
+      vga_r => vga_r, vga_g => vga_g, vga_b => vga_b, vga_hs => vga_hs, vga_vs => vga_vs,
       sd_reset => open, sd_sck => sd_sck, sd_cmd => sd_cmd, sd_dat0 => sd_dat0, sd_dat3 => sd_dat3,
       ddram_a => open, ddram_ba => open, ddram_ras_n => open, ddram_cas_n => open,
       ddram_we_n => open, ddram_cs_n => open, ddram_dm => open, ddram_dq => ddram_dq,
@@ -72,6 +79,13 @@ begin
       ddram_clk_p => open, ddram_clk_n => open, ddram_cke => open, ddram_odt => open,
       clk100mhz => clk, cpu_resetn => resetn
    );
+
+-- VGA screen for sim/vga_view.py
+   monitor: if vga_out'length > 0 generate
+      mon: entity work.vga_monitor
+      generic map(out_file => vga_out, t_pix => 40 ns, bits => 4)
+      port map(r => vga_r, g => vga_g, b => vga_b, hs => vga_hs, vs => vga_vs);
+   end generate;
 
 -- SD card, SPI mode, SDHC. Every falling edge of sck: take mosi (set by the host at the
 -- rising edge before), and set miso for the host's next rising edge.

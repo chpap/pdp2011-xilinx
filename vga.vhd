@@ -272,7 +272,7 @@ begin
                if unsigned(vga_fontrowindex) < unsigned'("10011") then
                   vga_fontrowindex <= vga_fontrowindex + 1;
                else
-                  if row < 24 then
+                  if row < 23 then                     -- stays in 0..23 (row indexes the 24-bit line attributes)
                      row <= row + 1;
                   end if;
                   vga_fontrowindex <= "00000";

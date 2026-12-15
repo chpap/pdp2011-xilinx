@@ -125,3 +125,34 @@ Changes to the shared sources for this, all without effect on the hardware:
   integer range.
 * `sdspi.vhd`: `write_done` gets a power-up value of '0'. It was undefined in simulation,
   which stopped every read, while the FPGA powers it up as 0 anyway.
+* `vga.vhd`: the text row counter stops at 23 instead of 24 during vertical blanking (24
+  was outside its integer range and outside the 24-bit line attribute vectors it indexes).
+  The visible picture is unchanged.
+
+### Live VGA screen
+
+`sim/vga_view.py` is a simulated VGA monitor: a Python GTK 3/4 window (PyGObject) that
+draws the picture line by line while the simulation runs. `sim/vga_monitor.vhd` in the
+testbench rebuilds the picture from the VGA pins and their sync pulses only, as a real
+screen does, and streams it through a pipe. With `VGA` set, `run-sim.sh` builds the VT in
+(`have_vt=1`) and puts the console on it (sw0 off; `SW=1` keeps it on the usb-uart).
+
+From docker (on macOS too, the picture comes out on stdout, the console lines on stderr):
+
+    docker run --rm -e VGA=- -v $PWD/..:/src -w /src/n4 pdp2011-oss \
+       sh sim/run-sim.sh 300ms | python3 sim/vga_view.py - --scale 2
+
+With GHDL installed natively, through a named pipe (the viewer creates it if it is missing):
+
+    python3 sim/vga_view.py build-sim/vga.fifo &
+    VGA=build-sim/vga.fifo sh sim/run-sim.sh 300ms
+
+One frame is 16.8ms of simulated time. Closing the window ends the simulation.
+`--png frame{n}.png` saves every completed frame, `--headless` saves them without a window.
+Pixels that are U or X in the simulation show as magenta. PyGObject install steps:
+`python3 sim/vga_view.py --check` (macOS: `brew install pygobject3 gtk+3` and run it with
+`$(brew --prefix)/bin/python3`).
+
+`vga_monitor.vhd` is generic (pixel period, active size, back porches, sync polarity,
+bits per colour) and can be used in other testbenches; the defaults are the 640x480@60,
+25 MHz timing of `vga.vhd`.
