@@ -66,7 +66,7 @@ constant idx_bits : integer := cache_log2;
 constant tag_bits : integer := 19 - cache_log2;
 constant cache_lines : integer := 2**cache_log2;
 
-type state_type is (s_high, s_low, s_decide, s_rdwait, s_wrwait, s_fin);
+type state_type is (s_high, s_low, s_lookup, s_decide, s_rdwait, s_wrwait, s_fin);
 signal state : state_type := s_high;
 
 signal count : integer range 0 to 15 := 0;
@@ -156,7 +156,10 @@ begin
 
 -- cache rams
    gen_cache: if cache_log2 > 0 generate
-      c_rdidx <= to_integer(unsigned(addr(idx_bits + 2 downto 3)));
+-- the cache is addressed from the latched address, never from the cpu's address bus: that
+-- changes just after a rising edge of clk (cpuclk is made from clk), and an address that
+-- changes inside the setup/hold window of an enabled block ram can corrupt its contents
+      c_rdidx <= to_integer(unsigned(l_addr(idx_bits + 2 downto 3)));
       gen_bytes: for i in 0 to 7 generate
          signal data_ram : byte_ram_type;
       begin
@@ -222,7 +225,7 @@ begin
                   end if;
 
 -- cpuclk just fell; the cpu drove the bus at the rising edge, h_cycles ago, so the
--- address and control lines are stable. Latch them; the cache is read at this edge.
+-- address and control lines are stable. Latch them; the cache is read at the next edge.
                when s_low =>
                   l_addr <= addr;
                   l_dato <= dato;
@@ -230,10 +233,15 @@ begin
                   l_write <= control_dato;
                   lowcount <= lowcount + 1;
                   if mem_match = '1' and (control_dati = '1' or control_dato = '1') and init_done = '1' then
-                     state <= s_decide;
+                     state <= s_lookup;
                   else
                      state <= s_fin;
                   end if;
+
+-- the block rams read the latched address at this edge
+               when s_lookup =>
+                  lowcount <= lowcount + 1;
+                  state <= s_decide;
 
                when s_decide =>
                   lowcount <= lowcount + 1;
