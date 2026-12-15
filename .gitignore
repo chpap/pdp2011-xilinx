@@ -172,3 +172,4 @@ hx8k/sim/work/
 *.vcd
 n4/build-bsd/
 n4/build-sim/
+__pycache__/
