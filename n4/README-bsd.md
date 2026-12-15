@@ -20,15 +20,58 @@ reaches about 89MHz. `PNR=xilinx` still works (about 76MHz).
 The SD card holds the disk image as raw 512-byte sectors from sector 0, as on the other
 PDP2011 boards (for example `dd if=211bsd-rp06.dsk of=/dev/rdiskN bs=1m` on a Mac).
 
+## Booting 2.11BSD
+
+1. Write the disk image to the microSD card, raw from sector 0 (see above), and insert it.
+2. Set `sw0` on and open a terminal on the USB-UART at 38400 8N1 (see the note on the VT below).
+3. Load the bitstream (`make -f Makefile.oss SYS=bsd prog`). The DDR2 calibrates (LED 11),
+   then the boot ROM prints `Hello, world [PDP2011 boot]: cpu 11/70 fpu`, the list of devices
+   it finds and `boot from rp:`, and starts the first sector of the disk.
+4. The 2.11BSD boot program prints its banner and a `:` prompt; press Return to boot the
+   default kernel.
+
+`BOOTROM=3` builds the M9312 console (ODT) ROM instead of the autoboot ROM. It prints four
+register values and an `@` prompt; `L addr`, `E`, `D value` and `S` load an address, examine,
+deposit and start, and `DB0` boots the RP on the SD card. It needs no memory, which makes it
+useful for testing the DDR2 by hand (`L 1000`, `D 177777`, `L 1000`, `E`).
+
 ## Board controls
 
 * `sw0` off: console on the VT (VGA + USB keyboard). The USB-UART then shows the DDR2
-  calibration log of the LiteDRAM core at 115200 baud.
+  calibration log of the LiteDRAM core at 115200 baud (output only: the core's UART input is
+  not connected, so its `litex>` prompt takes no commands).
 * `sw0` on: console on the USB-UART, 38400 8N1.
-* `sw1`/`sw2`: VT cursor style. CPU RESET button: resets the PDP-11 (the DDR2 is not
-  recalibrated).
-* LEDs: 15 CPU running, 14 ifetch, 13 PDP-11 in reset, 11 DDR2 ready, 10 DDR2 calibration
-  error, 7-4 SD card interface state (0011 = initialising, 0000 = idle).
+* `sw1`/`sw2`: VT cursor style (block/underline, blinking).
+* CPU RESET button: resets the PDP-11 and restarts the boot ROM. The DDR2 is not recalibrated.
+
+Known problem: in builds from the open toolchain the VT shows a garbled screen and stops,
+while the same VT works when built with Vivado. Use the USB-UART console (`sw0` on) for now.
+
+## LEDs
+
+| LED | Meaning |
+|-----|---------|
+| 15 | CPU running (on while it executes instructions, including WAIT; off when halted) |
+| 14 | instruction fetch (flickers while the CPU runs) |
+| 13 | PDP-11 in reset (held until the DDR2 is ready, and while CPU RESET is pressed) |
+| 12 | `sw0`: on = console on the USB-UART |
+| 11 | DDR2 calibrated and ready |
+| 10 | DDR2 calibration or memtest error |
+| 9 | DDR2 port: command pending (`cmd_valid`) |
+| 8 | DDR2 port: write data pending (`wdata_valid`) |
+| 7 | SD card: write in progress |
+| 6 | SD card: read in progress |
+| 5 | SD card: initialising (together with 4), or the card is a standard capacity (SDSC) card |
+| 4 | SD card: initialising (together with 5) |
+| 3-2 | DDR2 port: read commands accepted, counted modulo 4 |
+| 1-0 | DDR2 port: read data words returned, counted modulo 4 |
+
+LEDs 7-4 come from the SD interface (`sdspi.vhd`): 0011 while it initialises the card (it
+stays there if the card does not answer: reseat the card and press CPU RESET), then 0000 for
+an idle SDHC/SDXC card or 0010 for an idle SDSC card, with 6 or 7 lighting up during
+transfers. LEDs 9-8 and 3-0 are debug aids: when the CPU hangs on a memory access, 9 or 8
+stays on if the controller never accepted the request, and 3-2 differing from 1-0 means a
+read was accepted but no data came back. On a running system they all flicker.
 
 ## DDR2 in the open toolchain
 
@@ -53,8 +96,18 @@ pythondata-software-picolibc, pythondata-software-compiler_rt, and gcc-riscv64-u
 `ddrbus.vhd` makes the CPU clock, like `sdram.vhd` does on the Altera boards. Each cycle is
 high for 3 and low for at least 4 cycles of the 75MHz clock (about 10.7MHz). When the CPU or
 a DMA master addresses memory, the low half is stretched until the DDR2 access is done, and
-read data is held for 3 clocks before the next rising edge. A cache hit costs one extra
-clock and a miss about 20.
+read data is held for 3 clocks before the next rising edge. A cache hit costs two extra
+clocks and a miss about 20.
+
+Two details matter on the real chip, and simulation does not show either:
+
+* The cache data is kept in eight byte-wide RAMs. As one 64-bit memory, yosys mapped it onto
+  4Kx9 block RAMs with every ninth bit in a parity bit, and those bits read back as 0 on the
+  board.
+* The cache RAMs are addressed only from the address ddrbus latched (`l_addr`), one clock
+  after latching it (state `s_lookup`). The CPU's address bus changes just after an edge of
+  the 75MHz clock that cpuclk is made from; used directly as a block RAM address, it broke
+  the RAM's setup/hold time and corrupted the cache at random.
 
 ## Simulation
 
