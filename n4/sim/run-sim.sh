@@ -17,6 +17,10 @@
 # the usb-uart).
 set -e
 T=${1:-120ms}
+# With VGA=- stdout carries only the picture: everything else goes to stderr.
+if [ "$VGA" = "-" ]; then
+   exec 3>&1 1>&2
+fi
 W=build-sim
 mkdir -p $W
 rm -f $W/work-obj08.cf
@@ -27,10 +31,14 @@ for f in ../pdp2011.vhd $(ls ../*.vhd | grep -v -e '/pdp2011.vhd' -e ibv11_e1 -e
    ghdl -a $FL $f 2> /dev/null || ghdl -a $FL $f
 done
 ghdl -e $FL tb_bsd
+echo "run-sim: simulating $T (console lines and led every 5ms appear as they come)"
 
 FILTER="console|sd:|led|error|failure"
+# --line-buffered: grep's output is often a pipe (docker without -t), which would hold
+# every line back until the end of the run.
+GREP="grep --line-buffered -E"
 if [ -z "$VGA" ]; then
-   ghdl -r $FL tb_bsd -gsw_init=${SW:-1} --stop-time=$T --ieee-asserts=disable $WAVE 2>&1 | grep -E "$FILTER"
+   ghdl -r $FL tb_bsd -gsw_init=${SW:-1} --stop-time=$T --ieee-asserts=disable $WAVE 2>&1 | $GREP "$FILTER"
    exit 0
 fi
 
@@ -39,13 +47,14 @@ if [ "$VGA" = "-" ]; then
    fifo=$W/vga-stdout.fifo
    rm -f $fifo
    mkfifo $fifo
-   cat $fifo &
+   cat $fifo >&3 &
    ghdl -r $FL tb_bsd $GEN -gvga_out=$fifo --stop-time=$T --ieee-asserts=disable $WAVE 2>&1 \
-      | grep -E "$FILTER" >&2 || true
+      | $GREP "$FILTER" || true
    wait
    rm -f $fifo
 else
    [ -e "$VGA" ] || mkfifo "$VGA"
+   [ -p "$VGA" ] && echo "run-sim: waiting for the viewer to open $VGA (python3 sim/vga_view.py $VGA)"
    ghdl -r $FL tb_bsd $GEN -gvga_out="$VGA" --stop-time=$T --ieee-asserts=disable $WAVE 2>&1 \
-      | grep -E "$FILTER"
+      | $GREP "$FILTER"
 fi
