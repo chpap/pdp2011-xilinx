@@ -1,0 +1,3 @@
+[submodule "ext/vt52"]
+	path = ext/vt52
+	url = git@github.com:chpap/vt52-fpga
