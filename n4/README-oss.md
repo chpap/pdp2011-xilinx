@@ -4,12 +4,12 @@ Minimal PDP2011 system:
 
 * CPU (default PDP-11/20, `MODEL=` to change), no FPU
 * 256KB main memory in block RAM (`RAMBITS=` sets 2**n words); the A7 has DDR2, not the Nexys 3/4 PSRAM, so no external RAM is used
-* KL11 console wired to the built-in VT100 terminal (`vt10x`; VT52 mode is available through the VT100's own ANSI/VT52 switch) on VGA, keyboard on the USB-HID (PS/2) port
+* KL11 console (9600 8N1) wired to the VT52 terminal from the `ext/vt52` submodule ([chpap/vt52-fpga](https://github.com/chpap/vt52-fpga), Verilog, wrapped by `vt52_term.v`) on VGA, keyboard on the USB-HID (PS/2) port. It replaces PDP2011's built-in `vt10x`. Before the first build: `git submodule update --init` and `make -C ../ext/vt52 roms/.stamp` (fetches the VT52 ROM dumps; Makefile.oss also does this when they are missing)
 * KW11-L line clock
 * M9312 ODT boot ROM (`BOOTROM=1` for the pdp2011 disk boot ROM, which has nothing to boot here)
 * no disks, no ethernet, no CSDR
 
-Board controls: CPU RESET button resets, `sw0` on routes the console to the USB-UART at 38400 8N1 instead of the VT, `sw1` underline cursor, `sw2` blinking cursor. `led15` = CPU running, `led14` = wait, `led13` = reset.
+Board controls: CPU RESET button resets, `sw0` on routes the console to the USB-UART at 9600 8N1 instead of the VT52. `led11` = VT52 bell. `led15` = CPU running, `led14` = wait, `led13` = reset.
 
 ## Build
 

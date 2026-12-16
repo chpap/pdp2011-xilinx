@@ -28,6 +28,18 @@
 #
 
 SYS        ?= min
+
+# the VT52 terminal (git submodule chpap/vt52-fpga, verilog), the console of SYS=min.
+# Its ROM images are not in git: they are fetched once with its own Makefile (needs git
+# and python3 on the host): make -C ../ext/vt52 roms/.stamp
+VT52DIR    := ../ext/vt52
+VT52_SEQ   := sn74161 sn74164 sn74175 sn74193 sn7474 sn7490 sn7493 sn7495 sn74107 sn74121
+VT52SRCS   := $(VT52DIR)/rtl/vt52_sync.v $(wildcard $(VT52DIR)/rtl/sync/*.v $(VT52DIR)/rtl/video/*.v) \
+              $(VT52DIR)/rtl/mem/prom.v $(VT52DIR)/rtl/boards/chargen.v $(VT52DIR)/rtl/uart/tr1402_sync.v \
+              $(filter-out $(foreach c,$(VT52_SEQ),$(VT52DIR)/rtl/ttl/$(c).v $(VT52DIR)/rtl/ttl/extra/$(c).v), \
+                           $(wildcard $(VT52DIR)/rtl/ttl/*.v $(VT52DIR)/rtl/ttl/extra/*.v)) \
+              $(VT52DIR)/boards/nexys_a7/vt52_mmcm.v
+VT52ROMS   := $(VT52DIR)/roms/.stamp
 PART       := xc7a100tcsg324-1
 DEVICE     := xc7a100t
 FAMILY     := artix7
@@ -44,6 +56,8 @@ BUILD      := build-bsd
 GENERICS_CFG = -gmodelcode=$(MODEL) -grh_type=$(RHTYPE) -gcache_log2=$(CACHE) -ghave_vt=$(VT) -gbootrom=$(BOOTROM)
 BOARDSRCS  := ddrbus.vhd top-bsd.vhd
 VSRCS      := litedram/litedram_core.v $(wildcard litedram/serv/*.v)
+VFLAGS     := -sv
+VDEPS      :=
 else
 # PDP2011 configuration (generics of n4/top.vhd)
 TOP        := n4
@@ -54,7 +68,11 @@ BOOTROM    ?= 3
 BUILD      := build
 GENERICS_CFG = -gmodelcode=$(MODEL) -gram_words_log2=$(RAMBITS) -gbootrom=$(BOOTROM)
 BOARDSRCS  := ram.vhd top.vhd
-VSRCS      :=
+# the vt52 console: vt52_term.v wraps vt52_sync; -defer so that the ROM paths are only
+# elaborated with the values from vt52_term.v (relative to this directory)
+VSRCS      := vt52_term.v $(VT52SRCS)
+VFLAGS     := -defer -I $(VT52DIR)/rtl/kb
+VDEPS      := $(VT52ROMS) $(wildcard $(VT52DIR)/rtl/kb/*.vh)
 endif
 
 SRCDIR     := ..
@@ -139,8 +157,12 @@ $(BUILD)/$(TOP)-ghdl.v: $(SRCS) $(firstword $(MAKEFILE_LIST)) | $(BUILD)
 	$(RUN) $(GHDL) --synth $(GHDLFLAGS) $(GENERICS) --out=verilog $(TOP) > $@ 2> $(BUILD)/ghdl.log || (grep -v warning $(BUILD)/ghdl.log; exit 1)
 
 # 3. map to 7-series cells
-$(BUILD)/$(TOP).json: $(BUILD)/$(TOP)-ghdl.v $(VSRCS)
-	$(RUN) $(YOSYS) -q -l $(BUILD)/yosys.log -p "read_verilog $<; $(if $(VSRCS),read_verilog -sv $(VSRCS);) synth_xilinx -flatten -abc9 -arch xc7 $(SYNTH_FLAGS) -top $(TOP); stat; write_json $@"
+$(BUILD)/$(TOP).json: $(BUILD)/$(TOP)-ghdl.v $(VSRCS) $(VDEPS)
+	$(RUN) $(YOSYS) -q -l $(BUILD)/yosys.log -p "read_verilog $<; $(if $(VSRCS),read_verilog $(VFLAGS) $(VSRCS);) synth_xilinx -flatten -abc9 -arch xc7 $(SYNTH_FLAGS) -top $(TOP); stat; write_json $@"
+
+# vt52 ROM images (on the host, not in docker: needs git + network)
+$(VT52ROMS):
+	$(MAKE) -C $(VT52DIR) roms/.stamp
 
 # chip databases, built once
 chipdb: $(CHIPDB)
