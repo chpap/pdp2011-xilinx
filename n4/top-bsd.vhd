@@ -163,10 +163,10 @@ signal rh_debug : std_logic_vector(3 downto 0);
 
 signal kl_tx, kl_rx, vt_tx, vt_rx : std_logic;
 
--- the vt52 terminal, verilog (n4/vt52_term.v); ghdl leaves it as a black box for yosys
-component vt52_term is
+-- the vt52 terminal, verilog (n4/vt52_term.v), its clock made from clk50mhz (see there); ghdl leaves it as a black box for yosys
+component vt52_term_50m is
    port(
-      clk100mhz : in std_logic;
+      clkin : in std_logic;
       rxd : in std_logic;
       txd : out std_logic;
       ps2_clk : in std_logic;
@@ -326,8 +326,8 @@ begin
 
 -- console terminal
    vt: if have_vt = 1 generate
-   vt0: vt52_term port map(
-      clk100mhz => clk100mhz,
+   vt0: vt52_term_50m port map(
+      clkin => clk50mhz,
       rxd => vt_rx,
       txd => vt_tx,
       ps2_clk => ps2_clk,

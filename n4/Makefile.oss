@@ -37,8 +37,7 @@ VT52_SEQ   := sn74161 sn74164 sn74175 sn74193 sn7474 sn7490 sn7493 sn7495 sn7410
 VT52SRCS   := $(VT52DIR)/rtl/vt52_sync.v $(wildcard $(VT52DIR)/rtl/sync/*.v $(VT52DIR)/rtl/video/*.v) \
               $(VT52DIR)/rtl/mem/prom.v $(VT52DIR)/rtl/boards/chargen.v $(VT52DIR)/rtl/uart/tr1402_sync.v \
               $(filter-out $(foreach c,$(VT52_SEQ),$(VT52DIR)/rtl/ttl/$(c).v $(VT52DIR)/rtl/ttl/extra/$(c).v), \
-                           $(wildcard $(VT52DIR)/rtl/ttl/*.v $(VT52DIR)/rtl/ttl/extra/*.v)) \
-              $(VT52DIR)/boards/nexys_a7/vt52_mmcm.v
+                           $(wildcard $(VT52DIR)/rtl/ttl/*.v $(VT52DIR)/rtl/ttl/extra/*.v))
 VT52ROMS   := $(VT52DIR)/roms/.stamp
 # vt52_term.v wraps vt52_sync; read with -defer so that the ROM paths are only
 # elaborated with the values from vt52_term.v (relative to this directory)

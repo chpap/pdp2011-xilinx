@@ -3,7 +3,10 @@
 //
 // Like ext/vt52/boards/nexys_a7/nexys_a7.v, but the serial line goes to the
 // PDP-11's KL11 instead of the USB-UART:
-//   - its own MMCM makes the 27.647 MHz vt52_sync clock from the 100 MHz oscillator
+//   - its own MMCM makes the ~27.648 MHz vt52_sync clock from clkin. vt52_term takes
+//     the 100 MHz oscillator (n4/top.vhd); vt52_term_50m takes a 50 MHz clock on a global
+//     buffer (n4/top-bsd.vhd: keeps this MMCM off the 100 MHz pad, which feeds the
+//     LiteDRAM PLL. An experiment: SYS=bsd with the VT52 on the shared pad did not boot)
 //   - serial: S1 = 3 (full duplex, transmit follows S2), S2 = G (9600 baud),
 //     S3 = 0 (8 data bits, no parity); the KL11 must run at 9600 baud
 //   - rxd / txd are TTL levels, idle high (mark), like the KL11's rx/tx
@@ -14,13 +17,14 @@
 // files are made by `make -C ../ext/vt52 roms/.stamp` (Makefile.oss does this).
 
 module vt52_term #(
+  parameter CLKIN_50M = 0,              // clkin: 0 = 100 MHz, 1 = 50 MHz
   parameter ROM_E29 = "../ext/vt52/roms/23-124a9.hex",
   parameter ROM_E26 = "../ext/vt52/roms/23-125a9.hex",
   parameter ROM_E37 = "../ext/vt52/roms/23-126a9.hex",
   parameter ROM_E21 = "../ext/vt52/roms/23-127a9.hex",
   parameter ROM_CG  = "../ext/vt52/roms/23-002b4.hex"
 ) (
-  input  wire       clk100mhz,
+  input  wire       clkin,
   input  wire       rxd,          // from the KL11 tx (idle high)
   output wire       txd,          // to the KL11 rx (idle high)
   input  wire       ps2_clk,
@@ -34,8 +38,26 @@ module vt52_term #(
 );
 
   // ---------------------------------------------------------------- clock
-  wire clk, mmcm_locked;                // 27.647 MHz
-  vt52_mmcm MMCM (.clk_in(clk100mhz), .clk_out(clk), .locked(mmcm_locked));
+  wire clk, clkfb, clkfb_buf, clk0;      // clk: ~27.648 MHz
+  generate if (CLKIN_50M) begin : g50   // VCO 1050 MHz, / 38 = 27.632 MHz (0.06% slow)
+    MMCME2_BASE #(
+      .CLKIN1_PERIOD(20.0), .DIVCLK_DIVIDE(1),
+      .CLKFBOUT_MULT_F(21.0), .CLKOUT0_DIVIDE_F(38.0)
+    ) mmcm (
+      .CLKIN1(clkin), .CLKFBIN(clkfb_buf), .CLKFBOUT(clkfb), .CLKOUT0(clk0),
+      .LOCKED(), .RST(1'b0), .PWRDWN(1'b0)
+    );
+  end else begin : g100                 // VCO 940 MHz, / 34 = 27.647 MHz
+    MMCME2_BASE #(
+      .CLKIN1_PERIOD(10.0), .DIVCLK_DIVIDE(5),
+      .CLKFBOUT_MULT_F(47.0), .CLKOUT0_DIVIDE_F(34.0)
+    ) mmcm (
+      .CLKIN1(clkin), .CLKFBIN(clkfb_buf), .CLKFBOUT(clkfb), .CLKOUT0(clk0),
+      .LOCKED(), .RST(1'b0), .PWRDWN(1'b0)
+    );
+  end endgenerate
+  BUFG fb_buf  (.I(clkfb), .O(clkfb_buf));
+  BUFG out_buf (.I(clk0),  .O(clk));
 
   // ---------------------------------------------------------------- serial in
   // The KL11 transmitter runs on the PDP-11's clocks: two flip-flops into this domain.
@@ -97,4 +119,25 @@ module vt52_term #(
   assign vga_r = {4{vga_vid}};
   assign vga_g = {4{vga_vid}};
   assign vga_b = {4{vga_vid}};
+endmodule
+
+// vt52_term from a 50 MHz clock
+module vt52_term_50m (
+  input  wire       clkin,
+  input  wire       rxd,
+  output wire       txd,
+  input  wire       ps2_clk,
+  input  wire       ps2_data,
+  output wire [3:0] vga_r,
+  output wire [3:0] vga_g,
+  output wire [3:0] vga_b,
+  output wire       vga_hs,
+  output wire       vga_vs,
+  output wire       bell
+);
+  vt52_term #(.CLKIN_50M(1)) T (
+    .clkin(clkin), .rxd(rxd), .txd(txd), .ps2_clk(ps2_clk), .ps2_data(ps2_data),
+    .vga_r(vga_r), .vga_g(vga_g), .vga_b(vga_b), .vga_hs(vga_hs), .vga_vs(vga_vs),
+    .bell(bell)
+  );
 endmodule

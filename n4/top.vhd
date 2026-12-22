@@ -91,7 +91,7 @@ signal vt_bell : std_logic;
 -- the vt52 terminal, verilog (n4/vt52_term.v); ghdl leaves it as a black box for yosys
 component vt52_term is
    port(
-      clk100mhz : in std_logic;
+      clkin : in std_logic;
       rxd : in std_logic;
       txd : out std_logic;
       ps2_clk : in std_logic;
@@ -192,7 +192,7 @@ begin
    );
 
    vt0: vt52_term port map(
-      clk100mhz => clk100mhz,
+      clkin => clk100mhz,
       rxd => vt_rx,
       txd => vt_tx,
       ps2_clk => ps2_clk,
