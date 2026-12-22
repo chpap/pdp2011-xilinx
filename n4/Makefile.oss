@@ -156,14 +156,22 @@ all: $(BUILD)/$(TOP).bit
 $(BUILD):
 	mkdir -p $(BUILD)
 
+# The configuration from the command line (generics, VT): a change rebuilds everything
+# from the ghdl step on. Without this, e.g. make SYS=bsd VT=0 after a VT=1 build would
+# reuse the old netlist.
+BUILDCFG   = $(GENERICS) VT=$(VT)
+.PHONY: FORCE
+$(BUILD)/config.txt: FORCE | $(BUILD)
+	@echo '$(BUILDCFG)' | cmp -s - $@ || echo '$(BUILDCFG)' > $@
+
 # 1. analyse; 2. elaborate + synthesise to a verilog netlist
-$(BUILD)/$(TOP)-ghdl.v: $(SRCS) $(firstword $(MAKEFILE_LIST)) | $(BUILD)
+$(BUILD)/$(TOP)-ghdl.v: $(SRCS) $(firstword $(MAKEFILE_LIST)) $(BUILD)/config.txt | $(BUILD)
 	rm -f $(BUILD)/work-obj08.cf
 	$(RUN) sh -c 'for f in $(SRCS); do $(GHDL) -a $(GHDLFLAGS) $$f || exit 1; done' > $(BUILD)/ghdl-analyse.log 2>&1 || (cat $(BUILD)/ghdl-analyse.log; exit 1)
 	$(RUN) $(GHDL) --synth $(GHDLFLAGS) $(GENERICS) --out=verilog $(TOP) > $@ 2> $(BUILD)/ghdl.log || (grep -v warning $(BUILD)/ghdl.log; exit 1)
 
 # 3. map to 7-series cells
-$(BUILD)/$(TOP).json: $(BUILD)/$(TOP)-ghdl.v $(VSRCS) $(VTDEPS)
+$(BUILD)/$(TOP).json: $(BUILD)/$(TOP)-ghdl.v $(VSRCS) $(VTDEPS) $(BUILD)/config.txt
 	$(RUN) $(YOSYS) -q -l $(BUILD)/yosys.log -p "read_verilog $<; $(if $(VSRCS),read_verilog -sv $(VSRCS);) $(VTREAD) synth_xilinx -flatten -abc9 -arch xc7 $(SYNTH_FLAGS) -top $(TOP); stat; write_json $@"
 
 # vt52 ROM images (on the host, not in docker: needs git + network)
