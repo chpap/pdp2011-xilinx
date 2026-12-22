@@ -17,7 +17,7 @@
 --   cpu: 11/70 by default (mmu, split i/d, 22-bit), with fp11
 --   memory: 3840KB in the DDR2 (LiteDRAM core, litedram_core.v), behind a block ram cache
 --   disk: RH70 + RP06 (rh_type) on the microSD slot
---   console: KL11 -> built-in VT100/VT52 terminal on VGA + USB keyboard; sw0 = USB-UART
+--   console: KL11 -> VT52 terminal (ext/vt52, n4/vt52_term.v) on VGA + USB keyboard; sw0 = USB-UART
 --   KW11-L line clock, pdp2011 boot rom (boots the first disk found)
 --
 -- With sw0 off, the USB-UART shows the DDR2 calibration log of the LiteDRAM core (115200).
@@ -35,8 +35,8 @@ entity n4bsd is
       rh_type : integer range 1 to 7 := 6;                           -- 4 = RP04/05, 6 = RP06
       cache_log2 : integer range 0 to 13 := 12;                      -- 2**n 64-bit lines; 12 = 32KB
       bootrom : integer range 0 to 3 := boot_pdp2011;
-      have_vt : integer range 0 to 1 := 1;                           -- 0 = no vt, console on the usb-uart only
-      cons_bps : integer range 1200 to 230400 := 38400
+      have_vt : integer range 0 to 1 := 1;                           -- 0 = no vt52, console on the usb-uart only
+      cons_bps : integer range 1200 to 230400 := 9600                -- the vt52 is set to 9600 (S2 = G)
    );
    port(
       led : out std_logic_vector(15 downto 0);
@@ -123,10 +123,6 @@ component litedram_core is
 end component;
 
 signal clk50mhz : std_logic := '0';
-signal vtclkdiv : unsigned(1 downto 0) := "00";
-signal vtclk : std_logic := '0';
-signal vtreset : std_logic := '1';
-signal vtpor : unsigned(7 downto 0) := (others => '0');
 
 signal sysclk : std_logic;                                           -- litedram user clock, 75MHz
 signal sysrst : std_logic;
@@ -166,12 +162,27 @@ signal rh_cs, rh_mosi, rh_sclk, rh_miso : std_logic;
 signal rh_debug : std_logic_vector(3 downto 0);
 
 signal kl_tx, kl_rx, vt_tx, vt_rx : std_logic;
-signal vga_fb, vga_ht : std_logic;
-signal vga_bl : std_logic_vector(9 downto 0);
+
+-- the vt52 terminal, verilog (n4/vt52_term.v); ghdl leaves it as a black box for yosys
+component vt52_term is
+   port(
+      clk100mhz : in std_logic;
+      rxd : in std_logic;
+      txd : out std_logic;
+      ps2_clk : in std_logic;
+      ps2_data : in std_logic;
+      vga_r : out std_logic_vector(3 downto 0);
+      vga_g : out std_logic_vector(3 downto 0);
+      vga_b : out std_logic_vector(3 downto 0);
+      vga_hs : out std_logic;
+      vga_vs : out std_logic;
+      bell : out std_logic
+   );
+end component;
 
 begin
 
--- 50MHz for the peripherals and vga, 12.5MHz steady clock for the vt's own cpu
+-- 50MHz for the peripherals
    process(clk100mhz)
    begin
       if rising_edge(clk100mhz) then
@@ -179,25 +190,6 @@ begin
       end if;
    end process;
 
-   process(clk50mhz)
-   begin
-      if rising_edge(clk50mhz) then
-         vtclkdiv <= vtclkdiv + 1;
-         vtclk <= vtclkdiv(1);
-      end if;
-   end process;
-
-   process(vtclk)
-   begin
-      if rising_edge(vtclk) then
-         if vtpor /= x"ff" then
-            vtpor <= vtpor + 1;
-            vtreset <= '1';
-         else
-            vtreset <= '0';
-         end if;
-      end if;
-   end process;
 
 -- ddr2
    ddr: litedram_core port map(
@@ -334,37 +326,27 @@ begin
 
 -- console terminal
    vt: if have_vt = 1 generate
-   vt0: vt10x port map(
-      vga_hsync => vga_hs,
-      vga_vsync => vga_vs,
-      vga_fb => vga_fb,
-      vga_ht => vga_ht,
-
-      tx => vt_tx,
-      rx => vt_rx,
-      bps => cons_bps,
-
-      ps2k_c => ps2_clk,
-      ps2k_d => ps2_data,
-
-      vga_cursor_block => not sw(1),
-      vga_cursor_blink => sw(2),
-      vga_bl => vga_bl,
-
-      vttype => 100,
-
-      cpuclk => vtclk,
-      clk50mhz => clk50mhz,
-      reset => vtreset
+   vt0: vt52_term port map(
+      clk100mhz => clk100mhz,
+      rxd => vt_rx,
+      txd => vt_tx,
+      ps2_clk => ps2_clk,
+      ps2_data => ps2_data,
+      vga_r => vga_r,
+      vga_g => vga_g,
+      vga_b => vga_b,
+      vga_hs => vga_hs,
+      vga_vs => vga_vs,
+      bell => open
    );
    end generate;
    novt: if have_vt = 0 generate
       vga_hs <= '1';
       vga_vs <= '1';
-      vga_fb <= '0';
-      vga_ht <= '0';
+      vga_r <= "0000";
+      vga_g <= "0000";
+      vga_b <= "0000";
       vt_tx <= '1';
-      vga_bl <= (others => '0');
    end generate;
 
 -- console routing: vt by default, usb-uart when sw(0) is on; with sw(0) off the
@@ -373,9 +355,6 @@ begin
    vt_rx <= kl_tx when sw(0) = '0' else '1';
    uart_txd <= kl_tx when sw(0) = '1' or have_vt = 0 else ldr_uart_tx;
 
-   vga_g <= "1111" when vga_fb = '1' else "1000" when vga_ht = '1' else "0000";
-   vga_r <= "0000";
-   vga_b <= "0000";
 
    led(15) <= cons_run;
    led(14) <= ifetch;
